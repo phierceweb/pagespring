@@ -17,6 +17,7 @@ from pw_foundation.utils.slugify import slugify
 
 from pagespring import http
 from pagespring.base import AcquireResult
+from pagespring.patterns import _paligo
 from pagespring.patterns._site import (
     absolutize_refs,
     flatten_responsive_images,
@@ -94,8 +95,10 @@ class ZendeskHelpPattern:
         return p.netloc.lower().endswith(".zendesk.com") or p.path.startswith("/hc/")
 
     def _clean_body(self, body: str, page_url: str) -> str:
-        """Article bodies are author-supplied HTML — embeds, trackers and all."""
+        """Article bodies are author-supplied HTML — embeds, trackers and all, and Paligo's markup
+        when a vendor publishes its guide from Paligo."""
         soup = parse_html(body)
+        _paligo.tidy_markup(soup, soup)
         strip_scripts(soup)
         flatten_responsive_images(soup)
         if page_url:

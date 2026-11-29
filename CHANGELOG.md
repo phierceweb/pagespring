@@ -4,6 +4,25 @@ All notable changes to **pagespring** are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/); the project aims to follow
 semantic versioning.
 
+## [0.23.0] — 2026-11-29
+
+### Fixed
+
+- **Paligo box titles are labels, not headings**: the `class="title"` heading directly inside a note,
+  tip, caution, warning or important box becomes a bold label of its text, `Note:`, so it no longer
+  outranks the subheadings of the section the box sits in. An id on the heading or inside it is kept
+  as a link target.
+- **A lone Paligo picture is no longer wrapped in a table**: a `table.image-viewport` holding one
+  picture and no text gives way to its content. A viewport holding more than one picture or any text
+  is kept.
+- **`zendesk_help` applies both Paligo fixes** to article bodies. They act only on a box's
+  `class="title"` heading and a `table.image-viewport`.
+
+### Changed
+
+- **A tag's publish run creates its GitHub release**, titled with the tag and carrying generated
+  notes, once the PyPI upload succeeds. Its artifact steps run on Node 24.
+
 ## [0.22.0] — 2026-11-23
 
 ### Fixed

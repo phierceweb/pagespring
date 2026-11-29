@@ -1,7 +1,11 @@
 """_paligo: a topic page names the generator, the portal shell names nothing; ``js/fuzzydata.js``
 holds one entry per anchor, deduped to the pages (mocked fetch)."""
 
+import random
+from pathlib import Path
+
 import pytest
+from bs4 import BeautifulSoup
 from pw_foundation.exceptions import InvalidInputError
 
 from pagespring import http
@@ -184,3 +188,206 @@ def test_the_topic_breadcrumb_is_chrome(tmp_path, monkeypatch):
         "<li>Getting Started</li></ul></div><h1>Getting Started</h1>",
     )
     assert "breadcrumb" not in _paligo._extract(topic, f"{ROOT}/en/getting-started.html")
+
+
+_BOXED = """<html><head><meta name="generator" content="Paligo"><title>T</title></head><body>
+<article class="topic content-container" id="content-wrapper">
+<section class="section"><div class="titlepage"><h2 class="title">Export</h2></div>
+<p>Export options.</p>
+<div class="note" dir="ltr"><h3 class="title">Note</h3><p>Not in <span class="phrase">Widget 5</span> Lite.</p></div>
+<div class="caution note"><h3 class="title">Adaptive mode <em>Performance</em> Note</h3><p>Use offline.</p></div>
+<div class="tip"><h3 class="title">Tip:</h3><p>Hold Shift.</p></div>
+<section class="section"><div class="titlepage"><h3 class="title">Export Selection</h3></div>
+<p>Exports the selection.</p></section>
+</section></article></body></html>"""
+
+
+def test_an_admonition_title_is_a_label_not_a_heading():
+    """A box's own <h3> title would otherwise outrank the section's real subheadings."""
+    out = _paligo._extract(_BOXED, f"{ROOT}/en/export.html")
+    soup = BeautifulSoup(out, "html.parser")
+    assert [h.get_text(strip=True) for h in soup.find_all(["h2", "h3"])] == [
+        "Export",
+        "Export Selection",
+    ]
+    labels = [b.find("p").get_text() for b in soup.select("div.note, div.tip")]
+    assert labels == ["Note:", "Adaptive mode Performance Note:", "Tip:"]
+    assert soup.select_one("div.note p strong").get_text() == "Note:"
+    text = soup.get_text()
+    assert "Not in Widget 5 Lite." in text and "Use offline." in text
+
+
+_FIGURES = """<html><head><meta name="generator" content="Paligo"><title>T</title></head><body>
+<article class="topic content-container" id="content-wrapper">
+<div class="mediaobject"><table class="image-viewport" style="border:0; width:100%;">
+<tr><td style="padding:0;"><img alt="Tabs.jpg" src="../image/tabs.jpg"/></td></tr></table></div>
+<div class="informaltable"><table class="informaltable"><tr><th>Format</th><th>Name</th></tr>
+<tr><td><img alt="Samples" src="../image/samples.png"/></td><td>Samples: the sample counter.</td></tr>
+</table></div>
+</article></body></html>"""
+
+
+def test_a_lone_picture_leaves_its_layout_table():
+    """A viewport table around a lone picture is layout; a table of content keeps its cells."""
+    out = _paligo._extract(_FIGURES, f"{ROOT}/en/tabs.html")
+    soup = BeautifulSoup(out, "html.parser")
+    assert soup.select("table.image-viewport") == []
+    figure = soup.select_one("div.mediaobject > img")
+    assert figure is not None and figure["src"] == f"{ROOT}/image/tabs.jpg"
+    data = soup.select_one("table.informaltable")
+    assert data is not None and data.select_one("td img")["alt"] == "Samples"
+
+
+_VIEWPORTS = """<html><head><meta name="generator" content="Paligo"><title>T</title></head><body>
+<article class="topic content-container" id="content-wrapper">
+<div class="mediaobject"><table class="image-viewport"><tr>
+<td><img alt="Before" src="../image/before.png"/></td><td><img alt="After" src="../image/after.png"/></td>
+</tr></table></div>
+<div class="mediaobject"><table class="image-viewport"><tr>
+<td><img alt="Meter" src="../image/meter.png"/><p>Input | Output</p></td></tr></table></div>
+</article></body></html>"""
+
+
+def test_a_viewport_holding_more_than_one_picture_or_any_text_keeps_its_table():
+    out = _paligo._extract(_VIEWPORTS, f"{ROOT}/en/meters.html")
+    tables = BeautifulSoup(out, "html.parser").select("table.image-viewport")
+    assert [[i["alt"] for i in t.find_all("img")] for t in tables] == [
+        ["Before", "After"],
+        ["Meter"],
+    ]
+    assert "Input | Output" in tables[1].get_text()
+
+
+_BOX_CLASSES = ("note", "tip", "caution", "warning", "important", "caution note", "sidebar")
+_WRAPS = ("{}", '<a href="https://x.example/{n}">{}</a>', "<span>{}</span>", "<p>{}</p>")
+_FILLERS = (
+    "<br/>",
+    '<a id="UUID-c{n}-{c}"></a>',
+    '<iframe src="https://x.example/e{n}-{c}"></iframe>',
+    '<table class="grid"><tbody><tr><th></th><td></td></tr></tbody></table>',
+)
+_TABLE_PARTS = ("caption", "colgroup", "col", "thead", "tbody", "tfoot", "tr", "td", "th")
+# (title, its label's text, the ids inside it)
+_TITLES = (
+    ("Note", "Note:", ()),
+    ("Tip:", "Tip:", ()),
+    ("Mode <em>Live</em> warning", "Mode Live warning:", ()),
+    ("Run <code>--fast</code> first", "Run --fast first:", ()),
+    ("<b>Pre</b>set warning", "Preset warning:", ()),
+    ("Signal\n   flow", "Signal flow:", ()),
+    ('<a href="https://x.example/t{n}">Note</a>', "Note:", ()),
+    ('<img alt="" src="https://x.example/ic{n}.png"/>Caution', "Caution:", ()),
+    ('\n<a id="UUID-{n}"></a>Note\n', "Note:", ("UUID-{n}",)),
+    (' <a id="UUID-s{n}"></a> Note ', "Note:", ("UUID-s{n}",)),
+    ('<a id="o{n}" href="https://x.example/o{n}">See <b>Setup</b></a>', "See Setup:", ("o{n}",)),
+    ('<span id="p{n}"><a id="q{n}"></a>Important</span>', "Important:", ("p{n}", "q{n}")),
+    ("Note <!-- internal -->", "Note:", ()),
+    ("<!--TODO-->Warning", "Warning:", ()),
+    ("<p>Note</p>", "Note:", ()),
+    ("<div>Warning</div>", "Warning:", ()),
+    ("<h4>Note</h4>", "Note:", ()),
+)
+# CHANGELOG.md's sentences about these shapes, pinned word for word.
+_STATED = (
+    "becomes a bold label of its text",
+    "An id on the heading or inside it is kept as a link target.",
+    'They act only on a box\'s `class="title"` heading and a `table.image-viewport`.',
+)
+
+
+def _viewport(rng, n):
+    """A viewport table and its truth: kept unless it holds exactly one picture and no text."""
+    cells, imgs, text = [], 0, False
+    for c in range(rng.randint(1, 3)):
+        parts = []
+        for _ in range(rng.randint(0, 2)):
+            if rng.random() < 0.6:
+                imgs += 1
+                img = f'<img alt="a{n}-{c}-{imgs}" src="https://x.example/i{n}-{imgs}.png"/>'
+                parts.append(rng.choice(_WRAPS).format(img, n=n))
+            elif rng.random() < 0.4:
+                text = True
+                parts.append(f"<p>caption {n}-{c}</p>")
+            else:
+                parts.append(rng.choice(_FILLERS).format(n=n, c=c))
+        cell = rng.choice(("td", "td", "th"))
+        cells.append(f"<{cell}>{''.join(parts)}</{cell}>")
+    rows = [cells] if rng.random() < 0.6 else [[x] for x in cells]
+    body = "".join(f"<tr>{''.join(r)}</tr>" for r in rows)
+    if rng.random() < 0.3:
+        group = rng.choice(("tbody", "thead", "tfoot"))
+        body = f"<{group}>\n{body}\n</{group}>"
+    if rng.random() < 0.2:
+        body = f'<colgroup><col style="width:50%"/></colgroup>{body}'
+    if rng.random() < 0.2:
+        body = f"<caption></caption>{body}"
+    return f'<table class="image-viewport">\n{body}\n</table>', not (imgs == 1 and not text)
+
+
+def _box(rng, n):
+    """An admonition-like box and what it becomes: a direct ``class="title"`` heading turns into a
+    ``<p>`` holding an empty anchor per id inside it and a bold label of its text."""
+    cls = rng.choice(_BOX_CLASSES)
+    title, label, inner = rng.choice(_TITLES)
+    title = title.format(n=n)
+    level = rng.randint(1, 6)
+    ident = f' id="h{n}"' if rng.random() < 0.3 else ""
+    kind = rng.choice(("title", "big title", "", "subtitle"))
+    hclass = f' class="{kind}"' if kind else ""
+    head = f"<h{level}{ident}{hclass}>{title}</h{level}>"
+    box = '<div class="{}">{}<p>body {}</p></div>'
+    if rng.random() < 0.3:
+        kept = box.format(cls, f"<div>{head}</div>", n)
+        return kept, kept
+    if cls == "sidebar" or kind not in ("title", "big title"):
+        return box.format(cls, head, n), box.format(cls, head, n)
+    anchors = "".join(f'<a id="{i.format(n=n)}"></a>' for i in inner)
+    para = f"<p{ident}>{anchors}<strong>{label}</strong></p>"
+    return box.format(cls, head, n), box.format(cls, para, n)
+
+
+def _kept(soup):
+    """Every picture, link and embed, and every id, as multisets."""
+    refs = [(e.name, e.get("src") or e.get("href")) for e in soup.find_all(["img", "a", "iframe"])]
+    ids = [e["id"] for e in soup.find_all(id=True)]
+    return sorted(refs, key=str), sorted(ids)
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_tidy_markup_on_generated_viewports_and_boxes(seed):
+    """Each box comes out exactly as constructed, each viewport is kept or dissolved as constructed,
+    and outside the boxes no picture, link, embed, id or text is lost (no table part has an id)."""
+    rng = random.Random(seed)
+    for case in range(1000):
+        n = f"{seed}-{case}"
+        parts, kept, boxes = [], 0, []
+        for _ in range(rng.randint(1, 3)):
+            if rng.random() < 0.5:
+                html, keep = _viewport(rng, n)
+                kept += keep
+            else:
+                html, out = _box(rng, n)
+                boxes.append(str(BeautifulSoup(out, "html.parser")))
+            parts.append(html)
+        before = BeautifulSoup("".join(parts), "html.parser")
+        soup = BeautifulSoup("".join(parts), "html.parser")
+        _paligo.tidy_markup(soup, soup)
+
+        assert [str(b) for b in soup.find_all("div", recursive=False)] == boxes, n
+        for doc in (before, soup):
+            for b in doc.find_all("div", recursive=False):
+                b.decompose()
+        assert len(soup.select("table.image-viewport")) == kept, n
+        strays = [e for e in soup.find_all(_TABLE_PARTS) if not e.find_parent("table")]
+        assert strays == [], n
+        assert [str(t) for t in soup.select("table.grid")] == [
+            str(t) for t in before.select("table.grid")
+        ], n
+        assert _kept(soup) == _kept(before), n
+        assert soup.get_text().count("caption ") == before.get_text().count("caption "), n
+
+
+def test_the_changelog_states_what_the_generated_test_checks():
+    changelog = (Path(__file__).resolve().parents[1] / "CHANGELOG.md").read_text(encoding="utf-8")
+    text = " ".join(changelog.split())
+    assert [s for s in _STATED if s not in text] == []

@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from bs4 import BeautifulSoup
 
 from pagespring import http
 from pagespring.patterns import zendesk_help
@@ -305,3 +306,53 @@ def test_bare_two_letter_and_regional_locales_are_honoured(path, expected):
 )
 def test_slug_is_stable_across_host_spellings(url, expected):
     assert _slug(url) == expected
+
+
+_PALIGO_ARTICLE = json.dumps(
+    {
+        "articles": [
+            {
+                "title": "Introduction",
+                "body": (
+                    '<div class="note" dir="ltr">\n<h3 class="title">\n<a id="UUID-1"></a>Note</h3>\n'
+                    "<p>Download the PDF.</p>\n</div>\n"
+                    '<div class="mediaobject"><table class="image-viewport" summary="manufactured '
+                    'viewport for HTML img">\n<tr>\n<td style="padding:0;"><img alt="Cover" '
+                    'src="/hc/article_attachments/1"/></td>\n</tr>\n</table></div>\n'
+                    '<table class="image-viewport"><tr><td><img alt="Front" src="/a/2"/></td>'
+                    '<td><img alt="Rear" src="/a/3"/></td></tr></table>'
+                ),
+                "html_url": "https://support.acme.example/hc/en-us/articles/7",
+            },
+        ],
+        "next_page": None,
+    }
+)
+
+
+def test_paligo_exported_bodies_lose_their_layout_tables_and_box_headings(tmp_path, monkeypatch):
+    """Vendors publish Paligo guides into Zendesk, so the article bodies carry Paligo's markup."""
+    monkeypatch.setattr(http, "fetch_text", lambda url, **kw: (url, _PALIGO_ARTICLE))
+    monkeypatch.setattr(http, "polite_sleep", lambda: None)
+
+    pattern = ZendeskHelpPattern()
+    acq = pattern.acquire("https://support.acme.example/hc/en-us", tmp_path)
+    soup = BeautifulSoup(
+        pattern.normalize(acq, tmp_path).read_text(encoding="utf-8"), "html.parser"
+    )
+
+    assert [h.get_text(strip=True) for h in soup.find_all(["h2", "h3"])] == ["Introduction"]
+    assert str(soup.select_one("div.note p")) == '<p><a id="UUID-1"></a><strong>Note:</strong></p>'
+    assert str(soup.select_one("div.mediaobject")) == (
+        '<div class="mediaobject"><img alt="Cover" '
+        'src="https://support.acme.example/hc/article_attachments/1"/></div>'
+    )
+    kept = soup.select("table.image-viewport")
+    assert [[i["alt"] for i in t.find_all("img")] for t in kept] == [["Front", "Rear"]]
+
+
+def test_an_authors_own_warning_box_keeps_its_headings():
+    """Only Paligo's ``class="title"`` box heading is a label; an author's box outline is content."""
+    body = '<div class="warning"><h2>Before you start</h2><p>x</p><h3>Step one</h3><p>y</p></div>'
+    out = ZendeskHelpPattern()._clean_body(body, "https://support.acme.example/hc/en-us/articles/3")
+    assert out == body

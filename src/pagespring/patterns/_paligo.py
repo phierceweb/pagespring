@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlparse
 
+from bs4 import BeautifulSoup
 from bs4.element import Tag
 from pw_foundation.exceptions import InvalidInputError
 from pw_foundation.log import get_logger
@@ -30,6 +31,11 @@ _CONTENT_CSS = "article.topic.content-container"
 _PORTAL_TELLS = ("portal-single-publication", "html5.fuse.search.js", "fuzzydata")
 _LOCALE_LINK_RE = re.compile(r'href="([a-z]{2}(?:-[A-Za-z]{2})?)/[^"/]+\.html"')
 _URL_RE = re.compile(r'"url"\s*:\s*"([^"]+)"')
+_ADMONITION_CSS = "div.note, div.tip, div.caution, div.warning, div.important"
+_HEADING_RE = re.compile(r"^h[1-6]$")
+_TABLE_PARTS = frozenset(
+    {"caption", "colgroup", "col", "thead", "tbody", "tfoot", "tr", "td", "th"}
+)
 
 
 def is_paligo(html: str) -> bool:
@@ -66,6 +72,48 @@ def _pages(fuzzy_js: str) -> list[str]:
     return out
 
 
+def _label_admonitions(soup: BeautifulSoup, node: Tag) -> None:
+    """A note, tip, caution, warning or important box titles itself with a ``class="title"``
+    heading that outranks its section's subheadings; it becomes a bold text label, ids kept."""
+    for box in node.select(_ADMONITION_CSS):
+        title = box.find(_HEADING_RE, class_="title", recursive=False)
+        if not isinstance(title, Tag):
+            continue
+        text = " ".join(title.get_text().split())
+        para = soup.new_tag("p")
+        if title.get("id"):
+            para["id"] = title["id"]
+        for target in title.find_all(id=True):
+            para.append(soup.new_tag("a", attrs={"id": str(target["id"])}))
+        strong = soup.new_tag("strong")
+        strong.string = text if text.endswith(":") else f"{text}:"
+        para.append(strong)
+        title.replace_with(para)
+
+
+def _unwrap_picture_tables(node: Tag) -> None:
+    """A lone picture sits in a ``table.image-viewport`` for sizing; as a table it reads as tabular
+    data, so the table gives way to its content. One holding more pictures or any text stays."""
+    for table in node.select("table.image-viewport"):
+        imgs = table.find_all("img")
+        if len(imgs) == 1 and not table.get_text(strip=True):
+            parts = [p for p in table.find_all(_TABLE_PARTS) if p.find_parent("table") is table]
+            for part in [table, *parts]:
+                if part.name not in ("td", "th", "caption"):
+                    for blank in part.find_all(string=True, recursive=False):
+                        if not blank.strip():
+                            blank.extract()
+            for part in parts:
+                part.unwrap()
+            table.unwrap()
+
+
+def tidy_markup(soup: BeautifulSoup, node: Tag) -> None:
+    """Paligo's box titles and picture viewports, in a topic or in a page Paligo published into."""
+    _label_admonitions(soup, node)
+    _unwrap_picture_tables(node)
+
+
 def _extract(page_html: str, page_url: str) -> str | None:
     soup = parse_html(page_html)
     node = soup.select_one(_CONTENT_CSS)
@@ -73,6 +121,7 @@ def _extract(page_html: str, page_url: str) -> str | None:
         return None
     for crumb in node.select("div.breadcrumb-container"):
         crumb.decompose()
+    tidy_markup(soup, node)
     strip_scripts(node)
     flatten_responsive_images(node)
     absolutize_refs(node, page_url)
