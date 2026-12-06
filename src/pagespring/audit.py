@@ -9,8 +9,9 @@ from typing import Literal, TypedDict
 
 from pw_foundation.log import get_logger
 
-from pagespring import manifest
+from pagespring import _unrendered, manifest
 from pagespring._integrity import image_pass_ran, integrity, local_refs_in_prose, usable
+from pagespring._page_edges import repeated_edge_blocks
 from pagespring._prose import prose
 from pagespring._staging import source_key
 from pagespring.config import cfg
@@ -220,6 +221,28 @@ def audit_slug(slug: str) -> list[Finding]:
                         f"{pages} pages normalized to zero headings — splits into nothing",
                     )
                 )
+
+        elements, chars = _unrendered.found(doc_text, kind=m["kind"])
+        if elements:
+            findings.append(
+                _f(
+                    "unrendered_text",
+                    "warning",
+                    f"{elements} script, style or iframe element(s) holding {chars} character(s) "
+                    "a reader rarely sees — its pattern left them in",
+                )
+            )
+        repeated = repeated_edge_blocks(doc_text, kind=m["kind"])
+        if repeated:
+            block, carrying, of = repeated[0]
+            findings.append(
+                _f(
+                    "repeated_edge_block",
+                    "warning",
+                    f"{len(repeated)} block(s) sit at the edge of most pages (e.g. {block!r} on "
+                    f"{carrying} of {of}) — page chrome the pattern did not strip?",
+                )
+            )
 
     return findings
 

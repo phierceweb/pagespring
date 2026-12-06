@@ -800,3 +800,117 @@ def test_an_escaped_backtick_hides_no_broken_ref(tmp_path):
     d = _stage(tmp_path, body=body, images=1)
     (d / "images").mkdir()
     assert ("broken_image_ref", "error") in _checks(audit.audit_slug("fakeapp"))
+
+
+_MD_PAGE = "<!-- source: https://x/docs/doc.md -->\n\n"
+
+
+@pytest.mark.parametrize(
+    ("kind", "body", "counts"),
+    [
+        (
+            "markdown",
+            _MD_PAGE + "# T\n\n<script>\nvar x = 1;\n</script>\n\n## S\n\ntext\n",
+            (1, 12),
+        ),
+        ("html", '<h1>T</h1><h2>S</h2><iframe src="u">&lt;!-- c --&gt;</iframe>', (1, 16)),
+        ("html", "<h1>T</h1><h2>S</h2><script>ab</script><style>c</style>", (2, 3)),
+        ("markdown", _MD_PAGE + '# T\n\n<script src="a.js"></script>\n\n## S\n\ntext\n', (1, 0)),
+        ("html", '<h1>T</h1><h2>S</h2><script>ab</script><iframe src="u">x</iframe>', (2, 3)),
+        ("html", '<h1>T</h1><h2>S</h2><iframe src="u"><p>fallback</p></iframe>', (1, 15)),
+    ],
+    ids=[
+        "markdown-script",
+        "html-iframe-text",
+        "html-script-and-style",
+        "markdown-external",
+        "html-script-and-iframe-text",
+        "html-iframe-holding-markup",
+    ],
+)
+def test_text_no_reader_sees_is_a_warning(tmp_path, kind, body, counts):
+    """Nothing removes it after normalize, so its cure is the pattern's."""
+    _stage(tmp_path, body=body, kind=kind)
+
+    findings = audit.audit_slug("fakeapp")
+
+    assert _checks(findings) == [("unrendered_text", "warning")]
+    elements, chars = counts
+    detail = findings[0]["detail"]
+    assert detail.startswith(f"{elements} ")
+    assert f" {chars} character" in detail
+    assert detail.endswith("its pattern left them in")
+
+
+@pytest.mark.parametrize(
+    ("kind", "body"),
+    [
+        ("markdown", _MD_PAGE + "# T\n\n```html\n<script>\nvar x = 1;\n</script>\n```\n\n## S\n"),
+        ("markdown", _MD_PAGE + "# T\n\nUse <script> var a; </script> here.\n\n## S\n"),
+        ("html", '<h1>T</h1><h2>S</h2><iframe src="u"></iframe>'),
+        ("markdown", "<!-- source: docs/a.rst -->\n\n# T\n\n<script>\nx\n</script>\n\n## S\n"),
+        ("markdown", "# T\n\n<script>\nx\n</script>\n\n## S\n"),
+    ],
+    ids=[
+        "fenced-sample",
+        "mid-line-sample",
+        "empty-iframe",
+        "rst-page",
+        "no-page-marker",
+    ],
+)
+def test_a_code_sample_or_an_empty_embed_is_not_unrendered_text(tmp_path, kind, body):
+    _stage(tmp_path, body=body, kind=kind)
+
+    assert audit.audit_slug("fakeapp") == []
+
+
+def _paged_html(pages: int, *, footer: str, footer_on: int = 99, banner_on: int = 0) -> str:
+    """Html pages: the first ``footer_on`` end in ``footer``, the first ``banner_on`` open on a banner."""
+    parts = [
+        f"<!-- source: https://x/p{n} -->\n<section><h2>Topic {n}</h2>"
+        f"{'<p>Home / Manual</p>' if n < banner_on else ''}<p>Body {n} one.</p>"
+        f"<p>Body {n} two.</p><p>Body {n} three.</p><p>Body {n} four.</p>"
+        f"{footer if n < footer_on else ''}</section>\n"
+        for n in range(pages)
+    ]
+    return "<h1>T</h1>\n" + "".join(parts)
+
+
+def test_a_block_at_the_edge_of_most_pages_is_a_warning(tmp_path):
+    body = _paged_html(10, footer="<div>Product 4.0.0</div>", footer_on=9, banner_on=8)
+    _stage(tmp_path, body=body, kind="html", pages=10)
+
+    findings = audit.audit_slug("fakeapp")
+
+    assert _checks(findings) == [("repeated_edge_block", "warning")]
+    assert findings[0]["detail"].startswith("2 block(s)")
+    assert "'Product 4.0.0' on 9 of 10" in findings[0]["detail"]
+
+
+def test_a_line_ending_most_markdown_pages_is_a_warning(tmp_path):
+    body = "\n\n---\n\n".join(
+        f"<!-- source: https://x/p{n}.md -->\n\n# Topic {n}\n\nBody {n} one.\n\nBody {n} two.\n\n"
+        f"Body {n} three.\n\nBody {n} four.\n\nWas this page helpful?\n"
+        for n in range(10)
+    )
+    _stage(tmp_path, body=body, pages=10)
+
+    findings = audit.audit_slug("fakeapp")
+
+    assert _checks(findings) == [("repeated_edge_block", "warning")]
+    assert "'Was this page helpful?' on 10 of 10" in findings[0]["detail"]
+
+
+def test_pages_that_share_no_edge_block_raise_no_warning(tmp_path):
+    _stage(tmp_path, body=_paged_html(10, footer=""), kind="html", pages=10)
+
+    assert audit.audit_slug("fakeapp") == []
+
+
+def test_a_name_that_folds_only_outside_ascii_is_audited_without_error(tmp_path):
+    _stage(
+        tmp_path, body="<h1>T</h1><h2>S</h2><scrıpt>x</scrıpt><!-- <ıframe src=o> -->", kind="html"
+    )
+
+    assert audit.audit_slug("fakeapp") == []

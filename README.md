@@ -1,6 +1,6 @@
 # pagespring
 
-[![PyPI](https://img.shields.io/pypi/v/pagespring)](https://pypi.org/project/pagespring/)
+[![PyPI](https://img.shields.io/pypi/v/pagespring)](https://pypi.org/project/pagespring/) · [Project page](https://phierceweb.com/projects/pagespring/)
 
 Acquire and normalize online documentation into clean, convertible source
 files — the **acquisition front-end to

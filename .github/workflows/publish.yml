@@ -58,14 +58,3 @@ jobs:
       - uses: actions/download-artifact@v8
         with: { name: dist, path: dist/ }
       - uses: pypa/gh-action-pypi-publish@release/v1
-  github-release:
-    needs: publish
-    runs-on: ubuntu-latest
-    permissions: { contents: write }
-    steps:
-      - name: GitHub release for the tag, with generated notes
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: >-
-          gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}"
-          --title "${GITHUB_REF_NAME}" --generate-notes --verify-tag

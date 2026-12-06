@@ -28,6 +28,8 @@ Every slug — the one acquire derived or a `--slug` override — passes through
 
 All work happens in a temp dir; only the final clean file (plus its `manifest.json`, and optionally `raw/`, `images/`) lands in `incoming/`. Empty normalize output raises `EmptyOutputError` *before* the staging clear, so a bad re-crawl never destroys a prior good deliverable.
 
+**`audit` reports the text a reader rarely sees; nothing after normalize removes it.** `_unrendered` finds it for `unrendered_text`, and the edge check reads past it. Strip such text in its pattern, on the BeautifulSoup tree the pattern already holds, not with a regex pass over the written file: a regex reading of html disagrees with a parser at shapes no list closes, so a removal there can take text a reader sees.
+
 **Normalize flattens responsive images first.** The localizer follows `<img src>` and markdown `](…)` only, so any reference parked in `<picture>`/`<source srcset>`, `srcset`/`data-srcset`, or a `data-src` lazy-load attribute is invisible to it and ships remote no matter how often `localize` runs. `_site.flatten_responsive_images` reduces each image to one plain `<img src>`, resolving a winner **before** deleting any carrier. The winner is the **widest declared rendition** — a `srcset` `w`/`x` descriptor, or a CDN sizing parameter (`wid=`, `width=`) — because the deliverable feeds a vision pass, so resolution is the point. With no widths declared anywhere it falls back to `src`, then `data-src`, then an arbitrary `srcset` candidate (the tie breaks on the URL string, not document order).
 
 Three traps drove that design. Publishers park a transparent `data:` spacer in `src` with the real URL in `data-src`, so preferring `src` blanks the figure. A `data:` URI contains its own comma, so splitting a srcset on commas yields base64 fragments that look like relative URLs. And a `<source>` behind `media="(not all)"` — a query that can never match — holds a variant the page never renders (Apple's dark-mode asset), so it must be excluded from ranking rather than treated as a better candidate.
@@ -49,7 +51,7 @@ Every staged deliverable gets a sibling `incoming/<slug>/manifest.json` (`manife
 ```json
 {
   "schema_version": 8,
-  "pagespring_version": "0.23.0",
+  "pagespring_version": "0.24.0",
   "source_url": "https://docs.tableplus.com/",
   "pattern": "docs_probe",
   "slug": "tableplus",

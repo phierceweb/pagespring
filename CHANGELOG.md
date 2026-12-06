@@ -4,6 +4,20 @@ All notable changes to **pagespring** are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/); the project aims to follow
 semantic versioning.
 
+## [0.24.0] — 2026-12-05
+
+### Added
+
+- **`audit` reports `unrendered_text`**: an html deliverable holding a `<script>` or `<style>`
+  element or text inside an `<iframe>`, or a markdown one holding a `<script>` or `<style>` block
+  on a page taken from a markdown file.
+- **`audit` reports `repeated_edge_block`**: the same short block among the first or last few short
+  blocks of most of a deliverable's pages, such as page chrome the pattern left in.
+
+### Removed
+
+- **A tag's publish run no longer creates a GitHub release**: it ends with the PyPI upload.
+
 ## [0.23.0] — 2026-11-29
 
 ### Fixed
