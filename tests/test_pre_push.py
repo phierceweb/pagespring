@@ -14,6 +14,14 @@ HOOK = ROOT / "bin" / "pre-push"
 _ZERO = "0" * 40
 
 
+@pytest.fixture(autouse=True)
+def _scratch_repos_only(monkeypatch):
+    """A commit hook runs this suite with ``GIT_DIR`` and ``GIT_INDEX_FILE`` set, which would aim
+    every scratch-repo git call below at the repository being committed to."""
+    for key in [k for k in os.environ if k.startswith("GIT_")]:
+        monkeypatch.delenv(key)
+
+
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(
         ["git", "-C", str(repo), *args], capture_output=True, text=True, check=True

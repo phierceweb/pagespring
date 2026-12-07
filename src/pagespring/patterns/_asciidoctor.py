@@ -14,10 +14,10 @@ from pw_foundation.log import get_logger
 from pw_foundation.utils.hashing import content_hash
 from pw_foundation.utils.slugify import slugify
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
 from pagespring.config import cfg
-from pagespring.liveness import ProgressWatchdog
+from pagespring.liveness import CrawlProgress, ProgressWatchdog
 from pagespring.patterns._site import (
     absolutize_refs,
     flatten_responsive_images,
@@ -113,7 +113,10 @@ def acquire(url: str, workdir: Path, *, slug: str, title: str | None) -> Acquire
     # A cross-reference to a doc not published on this host is not a missing page.
     live_siblings = 0
     watchdog = ProgressWatchdog(stall_after_s=cfg.CRAWL_STALL_AFTER_S, now=time.monotonic)
-    while queue and saved < _MAX_PAGES:
+    cap = http.page_cap(_MAX_PAGES)
+    progress = CrawlProgress("asciidoctor")
+    while queue and saved < cap:
+        progress.report(staged=saved, lost=lost)
         if watchdog.stalled():
             log.warning(
                 "asciidoctor.stalled",
@@ -165,8 +168,10 @@ def acquire(url: str, workdir: Path, *, slug: str, title: str | None) -> Acquire
         staged_urls.add(page_url)
         staged_hashes.add(digest)
         stem = urlparse(page_url).path.rsplit("/", 1)[-1].removesuffix(".html") or "index"
-        (raw_dir / f"{saved:04d}-{stem}.html").write_text(
-            f"<!-- source: {page_url} -->\n<section>\n{fragment}\n</section>\n", encoding="utf-8"
+        raw_io.write_page(
+            raw_dir,
+            f"{saved:04d}-{stem}.html",
+            f"<!-- source: {page_url} -->\n<section>\n{fragment}\n</section>\n",
         )
         saved += 1
         watchdog.progress()
@@ -182,7 +187,7 @@ def acquire(url: str, workdir: Path, *, slug: str, title: str | None) -> Acquire
 
     truncated = bool(queue)
     if truncated:
-        log.warning("asciidoctor.capped", saved=saved, cap=_MAX_PAGES, queued=len(queue))
+        log.warning("asciidoctor.capped", saved=saved, cap=cap, queued=len(queue))
 
     # One file is Asciidoctor's default output. Only a sibling that actually
     # exists means this entry was a chapter of something larger.

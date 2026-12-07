@@ -19,6 +19,8 @@ class _BodyPattern:
     """Fake whose normalized content varies with ``body`` between ingests."""
 
     name = "fake"
+    single_fetch = False
+    opt_in = False
 
     def __init__(self, body: str = "v1"):
         self.body = body

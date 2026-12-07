@@ -13,10 +13,10 @@ from pw_foundation.exceptions import InvalidInputError
 from pw_foundation.log import get_logger
 from pw_foundation.utils.hashing import content_hash
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
 from pagespring.config import cfg
-from pagespring.liveness import ProgressWatchdog
+from pagespring.liveness import CrawlProgress, ProgressWatchdog
 from pagespring.patterns._shiki import flatten_shiki
 from pagespring.patterns._site import (
     absolutize_refs,
@@ -205,7 +205,10 @@ def acquire(base_url: str, workdir: Path, *, slug: str, title: str | None) -> Ac
     lost = 0
     watchdog = ProgressWatchdog(stall_after_s=cfg.CRAWL_STALL_AFTER_S, now=time.monotonic)
     i = 0
-    while saved < _MAX_PAGES:
+    cap = http.page_cap(_MAX_PAGES)
+    progress = CrawlProgress("vitepress")
+    while saved < cap:
+        progress.report(staged=saved, lost=lost)
         if watchdog.stalled():
             idle = round(watchdog.idle_s())
             log.warning("vitepress.stalled", saved=saved, idle_s=idle, queued=len(order) - i)
@@ -254,8 +257,10 @@ def acquire(base_url: str, workdir: Path, *, slug: str, title: str | None) -> Ac
             continue
         staged.add(digest)
         stem = raw_stem(urlparse(url).path.removesuffix(".html"))
-        (raw_dir / f"{position:04d}-{stem}.html").write_text(
-            f"<!-- source: {final} -->\n<section>\n{fragment}\n</section>\n", encoding="utf-8"
+        raw_io.write_page(
+            raw_dir,
+            f"{position:04d}-{stem}.html",
+            f"<!-- source: {final} -->\n<section>\n{fragment}\n</section>\n",
         )
         saved += 1
         watchdog.progress()
@@ -267,7 +272,7 @@ def acquire(base_url: str, workdir: Path, *, slug: str, title: str | None) -> Ac
         )
     truncated = i < len(order) or any(_page_key(u) not in keys for u in nav)
     if truncated:
-        log.warning("vitepress.capped", saved=saved, cap=_MAX_PAGES, queued=len(order) - i)
+        log.warning("vitepress.capped", saved=saved, cap=cap, queued=len(order) - i)
     log.info("vitepress.acquire", entry=entry_url, pages=saved, lost=lost, slug=slug)
     return AcquireResult(
         raw_dir=raw_dir,

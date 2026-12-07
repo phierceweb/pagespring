@@ -12,6 +12,7 @@ from bs4.element import Tag
 from pw_foundation.exceptions import InvalidInputError
 from pw_foundation.log import get_logger
 
+from pagespring import http
 from pagespring.base import AcquireResult
 from pagespring.patterns import _readable, _sitemap
 from pagespring.patterns._site import slug_from_host
@@ -37,8 +38,13 @@ def _slug(base: str) -> str:
     return "-".join([slug_from_host(p.netloc), *(s for s in p.path.split("/") if s)])
 
 
+_EXTRACTORS: dict[str, _sitemap.Extract] = {"sitemap_crawl": _readable.extract_main}
+
+
 class SitemapCrawlPattern:
     name = "sitemap_crawl"
+    single_fetch = False
+    opt_in = False
 
     def match(self, url: str) -> bool:
         p = urlparse(url)
@@ -56,19 +62,22 @@ class SitemapCrawlPattern:
         ]
         if not pages:
             raise InvalidInputError(f"{final} lists no page under {base}")
-        truncated = child_failed or len(pages) > _MAX_PAGES
-        if len(pages) > _MAX_PAGES:
-            log.warning("sitemap_crawl.capped", found=len(pages), cap=_MAX_PAGES)
-            pages = pages[:_MAX_PAGES]
+        cap = http.page_cap(_MAX_PAGES)
+        truncated = child_failed or len(pages) > cap
+        if len(pages) > cap:
+            log.warning("sitemap_crawl.capped", found=len(pages), cap=cap)
+            pages = pages[:cap]
 
+        raw = workdir / "raw"
         crawl = _sitemap.crawl(
             pages,
-            workdir / "raw",
+            raw,
             extract=_readable.extract_main,
             in_scope=lambda u: _sitemap.under(u, base),
             event="sitemap_crawl",
         )
-        if crawl.saved == 0:
+        staged = AcquireResult(raw_dir=raw, kind="html", slug="")
+        if not _sitemap.staged_fragments(staged, _EXTRACTORS):
             raise InvalidInputError(
                 f"none of the {len(pages)} pages {final} lists under {base} has readable content"
             )
@@ -77,23 +86,23 @@ class SitemapCrawlPattern:
             "sitemap_crawl.acquire",
             sitemap=final,
             base=base,
-            pages=crawl.saved,
-            lost=crawl.lost,
+            pages=staged.pages,
+            lost=staged.lost,
             slug=slug,
             truncated=truncated or crawl.stalled,
         )
         return AcquireResult(
-            raw_dir=workdir / "raw",
+            raw_dir=raw,
             kind="html",
             slug=slug,
-            pages=crawl.saved,
+            pages=staged.pages,
             title=_site_name(crawl.first_page),
             truncated=truncated or crawl.stalled,
-            lost=crawl.lost,
+            lost=staged.lost,
         )
 
     def normalize(self, acq: AcquireResult, workdir: Path) -> Path:
-        fragments = [f.read_text(encoding="utf-8") for f in sorted(acq.raw_dir.glob("*.html"))]
+        fragments = _sitemap.staged_fragments(acq, _EXTRACTORS)
         out = workdir / f"{acq.slug}.html"
         if not fragments:
             # Zero bytes trips EmptyOutputError before staging clears a prior deliverable.

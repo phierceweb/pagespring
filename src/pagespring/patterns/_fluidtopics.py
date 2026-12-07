@@ -229,14 +229,16 @@ def acquire(base: str, workdir: Path, *, slug: str, title: str | None) -> Acquir
     links = {topic.toc_id: topic.reader_url for topic in topics if topic.content_id}
     # Content reused under another title is staged under each; the TOC is all that names it.
     keys = {(topic.content_id, topic.title) for topic in topics if topic.content_id}
-    truncated = len(keys) > _MAX_PAGES
+    cap = http.page_cap(_MAX_PAGES)
+    truncated = len(keys) > cap
     if truncated:
-        log.warning("fluidtopics.capped", found=len(topics), cap=_MAX_PAGES)
+        log.warning("fluidtopics.capped", found=len(topics), cap=cap)
     prefix = urljoin(tenant, f"r/{pub.pretty}/") if pub.pretty else ""
 
     raw_dir = workdir / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
     bundle = ImageBundle(raw_dir / IMAGES_DIR)
+    cleaned: set[str] = set()
 
     def fetch(topic: _Topic) -> Section | None:
         url = f"{tenant}api/khub/maps/{pub.map_id}/topics/{topic.content_id}/content"
@@ -244,6 +246,12 @@ def acquire(base: str, workdir: Path, *, slug: str, title: str | None) -> Acquir
             body = http.fetch_text(url)[1]
         except Exception as exc:
             raise TopicLost(f"{url}: {exc}") from exc
+        # The body carries no title, so a body alone would merge distinct topics.
+        digest = content_hash(json.dumps([topic.title, body]))
+        tail = topic.reader_url.removeprefix(prefix) if prefix else topic.toc_id
+        stem = raw_stem(_PAGE_SUFFIX_RE.sub("", tail))
+        if digest in cleaned:
+            return Section("", digest, topic.reader_url, stem)  # stage_toc drops it as a repeat
         node = clean_topic(
             body,
             page_url=topic.reader_url,
@@ -254,10 +262,7 @@ def acquire(base: str, workdir: Path, *, slug: str, title: str | None) -> Acquir
         )
         if node is None:
             return None
-        # The body carries no title, so a body alone would merge distinct topics.
-        digest = content_hash(json.dumps([topic.title, body]))
-        tail = topic.reader_url.removeprefix(prefix) if prefix else topic.toc_id
-        stem = raw_stem(_PAGE_SUFFIX_RE.sub("", tail))
+        cleaned.add(digest)
         return Section(str(node), digest, topic.reader_url, stem)
 
     staged = stage_toc(
@@ -265,7 +270,7 @@ def acquire(base: str, workdir: Path, *, slug: str, title: str | None) -> Acquir
         raw_dir,
         key=lambda topic: (topic.content_id, topic.title) if topic.content_id else None,
         fetch=fetch,
-        max_pages=_MAX_PAGES,
+        max_pages=cap,
         event="fluidtopics",
     )
 

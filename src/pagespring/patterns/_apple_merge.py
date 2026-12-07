@@ -9,6 +9,7 @@ from pathlib import Path
 
 from bs4 import BeautifulSoup, Tag
 
+from pagespring import raw_io
 from pagespring.patterns._site import flatten_responsive_images, strip_scripts
 from pagespring.patterns._soup import parse_html
 
@@ -27,12 +28,12 @@ def _slug_from(a: Tag) -> str | None:
     return None
 
 
-def toc_topic_slugs(welcome: Path, guide_slug: str) -> set[str]:
+def toc_topic_slugs(welcome: Path | None, guide_slug: str) -> set[str]:
     """Every topic linked from welcome's TOC, saved or not, for the guide its canonical link names
     (``--slug`` renames the deliverable, not the guide)."""
-    if not welcome.exists():
+    if welcome is None:
         return set()
-    soup = parse_html(welcome.read_text(encoding="utf-8", errors="ignore"))
+    soup = parse_html(raw_io.read_page(welcome, errors="ignore"))
     container = soup.find(id="modal-toc-container")
     if not isinstance(container, Tag):
         return set()
@@ -49,10 +50,10 @@ def toc_topic_slugs(welcome: Path, guide_slug: str) -> set[str]:
     return slugs
 
 
-def app_title(slug: str, welcome: Path) -> str:
+def app_title(slug: str, welcome: Path | None) -> str:
     """Guide title from welcome.html's hero <h1>; fallback to the slug."""
-    if welcome.exists():
-        soup = parse_html(welcome.read_text(encoding="utf-8", errors="ignore"))
+    if welcome is not None:
+        soup = parse_html(raw_io.read_page(welcome, errors="ignore"))
         h1 = soup.find("h1")
         if h1 and h1.get_text(strip=True):
             return h1.get_text(" ", strip=True).replace("\xa0", " ")
@@ -62,7 +63,7 @@ def app_title(slug: str, welcome: Path) -> str:
 def toc_items(welcome: Path, files_by_slug: dict[str, Path]) -> list[tuple[str, str, int]]:
     """Walk welcome's TOC tree -> ordered ('group', name, level) /
     ('topic', slug, level) items. level = min(2 + depth, 6) (app title is H1)."""
-    soup = parse_html(welcome.read_text(encoding="utf-8", errors="ignore"))
+    soup = parse_html(raw_io.read_page(welcome, errors="ignore"))
     container = soup.find(id="modal-toc-container")
     root_ul = container.find("ul", class_="toc") if container else None
     items: list[tuple[str, str, int]] = []
@@ -152,11 +153,15 @@ def extract_body(page_html: str, target_level: int) -> str | None:
 def build_merged_html(in_dir: Path, slug: str) -> tuple[str, list[str]]:
     """Merge in_dir's saved pages into one HTML document; also returns the slugs whose body could
     not be extracted, which the crawl's ``pages`` still counts."""
-    welcome = in_dir / "welcome.html"
+    welcome = raw_io.find(in_dir, "welcome.html")
     title = app_title(slug, welcome)
-    files_by_slug = {p.stem: p for p in in_dir.glob("*.html") if p.name != "welcome.html"}
+    files_by_slug = {
+        raw_io.logical_stem(p): p
+        for p in raw_io.pages(in_dir, "*.html")
+        if raw_io.logical_name(p) != "welcome.html"
+    }
 
-    items = toc_items(welcome, files_by_slug) if welcome.exists() else []
+    items = toc_items(welcome, files_by_slug) if welcome is not None else []
     toc_slugs = {s for kind, s, _ in items if kind == "topic"}
     leftovers = sorted(s for s in files_by_slug if s not in toc_slugs)
 
@@ -166,17 +171,13 @@ def build_merged_html(in_dir: Path, slug: str) -> tuple[str, list[str]]:
         if kind == "group":
             parts.append(f"<h{level}>{_html.escape(value)}</h{level}>")
             continue
-        inner = extract_body(
-            files_by_slug[value].read_text(encoding="utf-8", errors="ignore"), level
-        )
+        inner = extract_body(raw_io.read_page(files_by_slug[value], errors="ignore"), level)
         if inner is None:
             dropped.append(value)
         else:
             parts.append(f'<section data-slug="{value}">\n{inner}\n</section>')
     for leftover in leftovers:
-        inner = extract_body(
-            files_by_slug[leftover].read_text(encoding="utf-8", errors="ignore"), 2
-        )
+        inner = extract_body(raw_io.read_page(files_by_slug[leftover], errors="ignore"), 2)
         if inner is None:
             dropped.append(leftover)
         else:

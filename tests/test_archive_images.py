@@ -220,6 +220,24 @@ def test_a_markdown_ref_to_a_member_the_archive_lacks_is_reported_by_audit(tmp_p
     assert ("broken_image_ref", "error") in checks
 
 
+def test_an_rst_figure_naming_a_missing_member_stays_as_written_and_unreported(
+    tmp_path, monkeypatch
+):
+    _serve(
+        monkeypatch,
+        _zip(
+            {
+                "docs/guide.rst": "Guide\n=====\n\n.. figure:: img/missing.png\n",
+                "docs/b.md": "# B\n",
+            }
+        ),
+    )
+    orchestrate.run_ingest("https://x.com/docs.zip")
+
+    assert ".. figure:: img/missing.png" in (tmp_path / "incoming" / "docs" / "docs.md").read_text()
+    assert "broken_image_ref" not in {f["check"] for f in audit.audit_slug("docs")}
+
+
 def test_rst_image_and_figure_directives_are_bundled(tmp_path, monkeypatch):
     data = _zip(
         {

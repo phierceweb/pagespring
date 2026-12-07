@@ -46,6 +46,7 @@ def _slug_from_url(url: str) -> str:
 class PdfUrlPattern:
     name = "pdf_url"
     single_fetch = True  # one-URL source; refresh may probe its stored validators
+    opt_in = False
 
     def match(self, url: str) -> bool:
         path = urlparse(url).path.lower().rstrip("/")

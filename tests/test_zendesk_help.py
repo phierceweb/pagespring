@@ -5,7 +5,7 @@ import json
 import pytest
 from bs4 import BeautifulSoup
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.patterns import zendesk_help
 from pagespring.patterns.zendesk_help import ZendeskHelpPattern, _slug
 
@@ -63,7 +63,9 @@ def test_article_bodies_are_stripped_of_scripts(tmp_path, monkeypatch):
     monkeypatch.setattr(http, "polite_sleep", lambda: None)
 
     acq = ZendeskHelpPattern().acquire("https://support.acme.example/hc/en-us", tmp_path)
-    merged = "".join(p.read_text(encoding="utf-8") for p in sorted(acq.raw_dir.glob("*.html")))
+    files = raw_io.pages(acq.raw_dir, "*.html")
+    assert all(p.suffix == ".gz" for p in files)
+    merged = "".join(raw_io.read_page(p) for p in files)
 
     assert "tiktok.com/embed.js" not in merged
     assert "<script" not in merged
@@ -89,13 +91,13 @@ class _LogSpy:
         pass
 
 
-def test_api_page_cap_warns(tmp_path, monkeypatch):
-    """Stopping at _MAX_PAGES with a next_page still pending is loud, not silent."""
+def test_api_call_guard_warns(tmp_path, monkeypatch):
+    """Stopping at the API-call guard with a next_page still pending is loud, not silent."""
     from pagespring.patterns import zendesk_help as mod
 
     monkeypatch.setattr(http, "fetch_text", _fake_fetch_text)
     monkeypatch.setattr(http, "polite_sleep", lambda *a, **k: None)
-    monkeypatch.setattr(mod, "_MAX_PAGES", 1)
+    monkeypatch.setattr(mod, "_MAX_API_CALLS", 1)
     spy = _LogSpy()
     monkeypatch.setattr(mod, "log", spy)
 
@@ -103,6 +105,30 @@ def test_api_page_cap_warns(tmp_path, monkeypatch):
 
     assert acq.pages == 1  # only page 1's article fetched
     assert any(event == "zendesk_help.capped" for event, _ in spy.warnings)
+
+
+def test_the_page_cap_counts_articles_not_api_pages(tmp_path, monkeypatch):
+    """One API page of three articles under ``PAGESPRING_MAX_PAGES=2`` stages two."""
+    three = json.dumps(
+        {
+            "articles": [
+                {
+                    "title": f"A{n}",
+                    "body": f"<p>{n}</p>",
+                    "html_url": f"https://support.acme.example/hc/en-us/articles/{n}",
+                }
+                for n in range(3)
+            ],
+            "next_page": None,
+        }
+    )
+    monkeypatch.setattr(http, "fetch_text", lambda url, **kw: (url, three))
+    monkeypatch.setattr(http, "polite_sleep", lambda *a, **k: None)
+    monkeypatch.setenv("PAGESPRING_MAX_PAGES", "2")
+
+    acq = ZendeskHelpPattern().acquire("https://support.acme.example/hc/en-us", tmp_path)
+
+    assert (acq.pages, acq.truncated) == (2, True)
 
 
 def _spy_fetch(seen):
@@ -171,7 +197,7 @@ def test_acquire_paginates_and_merges(tmp_path, monkeypatch):
     assert acq.kind == "html"
     assert acq.slug == "acme"
     assert acq.pages == 2  # one article per API page
-    assert len(list(acq.raw_dir.glob("*.html"))) == 2  # both pages' articles
+    assert len(list(raw_io.pages(acq.raw_dir, "*.html"))) == 2  # both pages' articles
 
     html = p.normalize(acq, tmp_path).read_text(encoding="utf-8")
     assert "<h1>Acme Help</h1>" in html

@@ -3,7 +3,7 @@
 import pytest
 from pw_foundation.exceptions import InvalidInputError
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.patterns import _clickhelp
 
 ROOT = "https://vendor.example/manuals/Widget/Manual"
@@ -80,7 +80,7 @@ def test_keeps_the_content_container_and_strips_in_container_chrome(tmp_path, mo
     monkeypatch.setattr(http, "fetch_text", _fetch())
 
     acq = _clickhelp.acquire(ENTRY, tmp_path, slug="widget", title=None)
-    joined = "\n".join(p.read_text(encoding="utf-8") for p in sorted(acq.raw_dir.glob("*.html")))
+    joined = "\n".join(raw_io.read_page(p) for p in raw_io.pages(acq.raw_dir, "*.html"))
 
     assert "Insert the plug-in on a track." in joined
     assert "nav chrome" not in joined  # outside the container
@@ -97,7 +97,7 @@ def test_absolutizes_relative_asset_refs(tmp_path, monkeypatch):
     monkeypatch.setattr(http, "fetch_text", _fetch())
 
     acq = _clickhelp.acquire(ENTRY, tmp_path, slug="widget", title=None)
-    joined = "\n".join(p.read_text(encoding="utf-8") for p in sorted(acq.raw_dir.glob("*.html")))
+    joined = "\n".join(raw_io.read_page(p) for p in raw_io.pages(acq.raw_dir, "*.html"))
 
     assert f"{ROOT}/Storage/pub-v1/setup/1%20main%20ui.png" in joined
     assert "../Storage" not in joined
@@ -142,7 +142,7 @@ def test_a_topic_without_the_content_container_counts_as_lost(tmp_path, monkeypa
 
     assert acq.pages == 2
     assert acq.lost == 1
-    assert not any("setup" in p.name for p in acq.raw_dir.glob("*.html"))
+    assert not any("setup" in raw_io.logical_name(p) for p in raw_io.pages(acq.raw_dir, "*.html"))
 
 
 def test_a_topic_id_holding_a_path_separator_is_flattened_into_the_filename(tmp_path, monkeypatch):
@@ -154,7 +154,7 @@ def test_a_topic_id_holding_a_path_separator_is_flattened_into_the_filename(tmp_
 
     acq = _clickhelp.acquire(ENTRY, tmp_path, slug="widget", title=None)
 
-    assert [p.name for p in acq.raw_dir.glob("*.html")] == ["0000-guide-setup.html"]
+    assert [p.name for p in raw_io.pages(acq.raw_dir, "*.html")] == ["0000-guide-setup.html.gz"]
     assert f"{ROOT}/HTML/guide/setup.html" in seen  # the URL keeps the id verbatim
 
 

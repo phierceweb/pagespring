@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import random
+from pathlib import Path
 from urllib.parse import quote
 
 import pytest
@@ -48,6 +50,51 @@ class TestSiteFromShell:
     def test_a_page_without_the_bootstrap_is_refused(self):
         with pytest.raises(InvalidInputError, match="Aura"):
             _aura.site_from_shell("https://help.acme.example/s/article/A", "<html>plain</html>")
+
+    @pytest.mark.parametrize(
+        "segment", ["notjson", "%7B%22mode%22", "%5B%5D", "%22PROD%22", "null"]
+    )
+    def test_a_bootstrap_whose_context_is_not_a_json_object_is_refused(self, segment):
+        page = f'<script src="/s/sfsites/l/{segment}/bootstrap.js"></script>'
+        with pytest.raises(InvalidInputError, match="Aura context"):
+            _aura.site_from_shell("https://help.acme.example/s/article/A", page)
+
+
+_ROOT = Path(__file__).resolve().parents[1]
+_STATED = {
+    "CHANGELOG.md": "**A Salesforce page whose Aura bootstrap does not hold a JSON object** exits 2 "
+    "with a message, not a traceback.",
+    "docs/usage.md": "a Salesforce page whose Aura bootstrap is missing or does not hold a JSON object,",
+}
+
+
+@pytest.mark.parametrize("doc", sorted(_STATED))
+def test_the_refusal_is_stated_as_it_is_tested(doc):
+    text = " ".join((_ROOT / doc).read_text(encoding="utf-8").split())
+    assert _STATED[doc] in text
+
+
+def _payload(rng: random.Random) -> tuple[str, bool]:
+    """A bootstrap segment and whether it holds a JSON object."""
+    values = [{}, {"mode": "DEV"}, {"fwuid": None}, [], [{}], "PROD", 7, 1.5, True, None]
+    value = rng.choice(values)
+    text = json.dumps(value)
+    if rng.random() < 0.2:
+        return quote(text[: max(0, len(text) - 1)] or "x", safe=""), False
+    return quote(text, safe=""), isinstance(value, dict)
+
+
+def test_each_generated_bootstrap_is_refused_unless_it_holds_a_json_object():
+    rng = random.Random(45)
+    for _ in range(500):
+        segment, is_object = _payload(rng)
+        page = f'<script src="/s/sfsites/l/{segment}/bootstrap.js"></script>'
+        try:
+            _aura.site_from_shell("https://help.acme.example/s/article/A", page)
+            refused = False
+        except InvalidInputError:
+            refused = True
+        assert refused is not is_object, segment
 
 
 SITE = _aura.AuraSite(endpoint="https://help.acme.example/s/sfsites/aura", context='{"fwuid":"F"}')

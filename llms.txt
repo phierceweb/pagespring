@@ -7,7 +7,7 @@ Published to PyPI as `pagespring` (Python 3.12+). The URLs below render `main`, 
 ## Start here
 
 - [README](https://raw.githubusercontent.com/phierceweb/pagespring/main/README.md): what it is, intended use, install, quick start
-- [Usage](https://raw.githubusercontent.com/phierceweb/pagespring/main/docs/usage.md): the full command set — ingest, renormalize, refresh, audit, localize, patterns, classify, status — and exit codes
+- [Usage](https://raw.githubusercontent.com/phierceweb/pagespring/main/docs/usage.md): the full command set — ingest, renormalize, compact-raw, refresh, audit, localize, patterns, classify, status — and exit codes
 - [Architecture](https://raw.githubusercontent.com/phierceweb/pagespring/main/docs/architecture.md): the classify → acquire → normalize → stage pipeline, the manifest schema, and how to add a source pattern
 - [Docs index](https://raw.githubusercontent.com/phierceweb/pagespring/main/docs/README.md)
 - [Changelog](https://raw.githubusercontent.com/phierceweb/pagespring/main/CHANGELOG.md): release history

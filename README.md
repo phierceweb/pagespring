@@ -23,8 +23,9 @@ bot-detection evasion. Where a help site's pages load their articles
 with a form POST to the site's own API, it sends the same guest request a
 browser does. It is a **polite client**: it identifies itself with a
 `pagespring/<version>` User-Agent (`PAGESPRING_UA` overrides it), honors
-`429 Retry-After`, backs off on server errors, paces crawl requests, and caps
-crawl sizes.
+`429 Retry-After`, backs off on server errors, paces crawl requests (0.25 s
+apart by default; `PAGESPRING_CRAWL_DELAY_S` changes it, and lowering it against
+a public site is the operator's responsibility), and caps crawl sizes.
 
 It is a *user-invoked* archiver — closer to "Save Page As" than to an
 autonomous crawler. Every source is a URL you supply (one per `ingest`, or one
@@ -46,12 +47,13 @@ pip install pagespring
 ## Quick start
 
 ```bash
-pagespring ingest https://docs.tableplus.com   # acquire + normalize → incoming/tableplus/
+pagespring ingest https://rust-lang.github.io/mdBook/   # → incoming/rust-lang-mdbook-documentation/
 pagespring ingest --batch manuals.txt           # one ingest per URL line, with a summary
 pagespring renormalize <slug>                   # replay normalize from kept raw/ — no re-crawl
 pagespring refresh --all                        # re-check every manual against its source
 pagespring audit --all                          # $0 sanity checks on everything staged
 pagespring localize <slug>                      # pull a deliverable's images later (resumable; --all)
+pagespring compact-raw <slug>                   # gzip the plain page text in a kept raw/ (--all)
 pagespring patterns                             # list the source patterns
 pagespring classify <url>                       # which pattern handles a URL (no fetch; --probe names docs_probe's route)
 pagespring status                               # what's been acquired
@@ -64,7 +66,7 @@ Deliverables land in `./incoming/<slug>/` under the directory you run from.
 ```bash
 bin/setup   # clone → venv + editable install with dev extras
 bin/test    # pytest
-bin/lint    # ruff check + ruff format --check + mypy (strict) + structural gate + framework-first
+bin/lint    # ruff check + ruff format --check + mypy (strict) + structural gate + framework-first + pip check
 ```
 
 See [docs/usage.md](https://github.com/phierceweb/pagespring/blob/main/docs/usage.md) for the full command set and

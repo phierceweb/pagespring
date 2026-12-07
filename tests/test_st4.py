@@ -3,7 +3,7 @@
 import pytest
 from pw_foundation.exceptions import InvalidInputError
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.patterns import _st4
 
 _BASE = "https://manual.vendor.example/av/20/avr8a/en-US"
@@ -121,9 +121,7 @@ def test_branch_titles_are_synthesized_from_the_tree(tmp_path, fetched):
     """Branch pages carry no content, so the TOC tree is the only source of
     chapter headings. Without this the manual loses all its structure."""
     _st4.acquire(f"{_BASE}/index.html", tmp_path, slug="x", title=None)
-    merged = "\n".join(
-        p.read_text(encoding="utf-8") for p in sorted((tmp_path / "raw").glob("*.html"))
-    )
+    merged = "\n".join(raw_io.read_page(p) for p in raw_io.pages((tmp_path / "raw"), "*.html"))
 
     assert "<h1>BEFORE USING THE UNIT</h1>" in merged
     assert "<h2>Read me first</h2>" in merged
@@ -132,9 +130,7 @@ def test_branch_titles_are_synthesized_from_the_tree(tmp_path, fetched):
 
 def test_chrome_and_breadcrumb_are_dropped(tmp_path, fetched):
     _st4.acquire(f"{_BASE}/index.html", tmp_path, slug="x", title=None)
-    merged = "\n".join(
-        p.read_text(encoding="utf-8") for p in sorted((tmp_path / "raw").glob("*.html"))
-    )
+    merged = "\n".join(raw_io.read_page(p) for p in raw_io.pages((tmp_path / "raw"), "*.html"))
 
     assert "breadcrumb" not in merged
     assert "CHROME" not in merged
@@ -147,9 +143,7 @@ def test_topic_h1_is_demoted_below_synthesized_headings(tmp_path, fetched):
     """A topic's own <h1 class="heading"> would outrank its synthesized chapter
     heading, inverting the hierarchy the tree encodes."""
     _st4.acquire(f"{_BASE}/index.html", tmp_path, slug="x", title=None)
-    merged = "\n".join(
-        p.read_text(encoding="utf-8") for p in sorted((tmp_path / "raw").glob("*.html"))
-    )
+    merged = "\n".join(raw_io.read_page(p) for p in raw_io.pages((tmp_path / "raw"), "*.html"))
 
     assert "<h1>How to use this guide</h1>" not in merged
     assert "How to use this guide" in merged
@@ -170,9 +164,7 @@ def test_query_string_is_stripped_from_cross_links(tmp_path, monkeypatch):
     monkeypatch.setattr(http, "polite_sleep", lambda *a, **k: None)
 
     _st4.acquire(f"{_BASE}/index.html", tmp_path, slug="x", title=None)
-    merged = "\n".join(
-        p.read_text(encoding="utf-8") for p in sorted((tmp_path / "raw").glob("*.html"))
-    )
+    merged = "\n".join(raw_io.read_page(p) for p in raw_io.pages((tmp_path / "raw"), "*.html"))
 
     assert "?page=" not in merged
     assert f"{_BASE}/210.html" in merged
@@ -194,9 +186,7 @@ def test_image_refs_resolve_above_the_language_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(http, "polite_sleep", lambda *a, **k: None)
 
     _st4.acquire(f"{_BASE}/index.html", tmp_path, slug="x", title=None)
-    merged = "\n".join(
-        p.read_text(encoding="utf-8") for p in sorted((tmp_path / "raw").glob("*.html"))
-    )
+    merged = "\n".join(raw_io.read_page(p) for p in raw_io.pages((tmp_path / "raw"), "*.html"))
 
     assert (
         "https://manual.vendor.example/av/20/avr8a/Images/png/10000000000000001__Web.png" in merged
@@ -247,7 +237,7 @@ def test_synthesized_heading_escapes_the_toc_text(tmp_path, monkeypatch):
     monkeypatch.setattr(http, "polite_sleep", lambda *a, **k: None)
 
     _st4.acquire(f"{_BASE}/index.html", tmp_path, slug="x", title=None)
-    body = next((tmp_path / "raw").glob("*.html")).read_text(encoding="utf-8")
+    body = raw_io.read_page(raw_io.pages(tmp_path / "raw", "*.html")[0])
 
     assert "<h1>Bass &amp; &lt;Treble&gt;</h1>" in body
 
@@ -299,7 +289,7 @@ def test_a_leaf_without_the_content_container_counts_as_lost(tmp_path, monkeypat
 
     assert acq.lost == 1
     assert acq.pages == 2
-    assert not any("112" in p.name for p in acq.raw_dir.glob("*.html"))
+    assert not any("112" in raw_io.logical_name(p) for p in raw_io.pages(acq.raw_dir, "*.html"))
 
 
 def test_an_href_holding_a_path_separator_is_flattened_into_the_filename(tmp_path, monkeypatch):
@@ -316,4 +306,4 @@ def test_an_href_holding_a_path_separator_is_flattened_into_the_filename(tmp_pat
     acq = _st4.acquire(f"{_BASE}/index.html", tmp_path, slug="x", title=None)
 
     assert acq.pages == 1
-    assert [p.name for p in acq.raw_dir.glob("*.html")] == ["0000-topics-foo.html"]
+    assert [p.name for p in raw_io.pages(acq.raw_dir, "*.html")] == ["0000-topics-foo.html.gz"]

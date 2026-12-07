@@ -1,6 +1,6 @@
 """llms_txt — match + acquire/normalize with a synthetic index (no network)."""
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
 from pagespring.patterns.llms_txt import LlmsTxtPattern
 
@@ -47,7 +47,8 @@ def test_acquire_filters_to_section_and_concats(tmp_path, monkeypatch):
     assert acq.kind == "markdown"
     assert acq.slug == "claude-code"
     assert acq.pages == 2
-    assert len(list(acq.raw_dir.glob("*.md"))) == 2  # "other" filtered out
+    files = raw_io.pages(acq.raw_dir, "*.md")
+    assert [p.suffix for p in files] == [".gz", ".gz"]  # "other" filtered out
 
     clean = p.normalize(acq, tmp_path)
     text = clean.read_text(encoding="utf-8")
@@ -130,6 +131,7 @@ def test_llms_full_txt_body_is_the_deliverable(tmp_path, monkeypatch):
 
     assert acq.pages == 1, f"the full text is one document, got pages={acq.pages}"
     assert acq.single_document is True, "a 1-page deliverable here is correct, not suspect"
+    assert [f.name for f in acq.raw_dir.iterdir()] == ["0000-llms-full.md.gz"]
 
     out = p.normalize(acq, tmp_path).read_text(encoding="utf-8")
     assert "Everything about Acme, inlined." in out, "the documentation body was discarded"
@@ -169,7 +171,7 @@ def test_full_body_branch_survives_a_query_string(tmp_path, monkeypatch):
 
     assert acq.pages == 1
     assert acq.single_document
-    staged = "".join(p.read_text(encoding="utf-8") for p in sorted(acq.raw_dir.glob("*")))
+    staged = "".join(raw_io.read_page(p) for p in sorted(acq.raw_dir.glob("*")))
     assert "All the documentation, inlined." in staged
 
 
@@ -249,7 +251,7 @@ def test_uppercase_llms_full_takes_the_body_branch(tmp_path, monkeypatch):
     assert acq.pages == 1
     assert acq.single_document is True
     assert acq.slug.lower() == "docs-acme-com-en", f"unexpected slug {acq.slug!r}"
-    staged = "".join(f.read_text(encoding="utf-8") for f in sorted(acq.raw_dir.glob("*")))
+    staged = "".join(raw_io.read_page(f) for f in sorted(acq.raw_dir.glob("*")))
     assert "Everything about Acme, inlined." in staged
 
 

@@ -8,8 +8,9 @@ from urllib.parse import urlparse
 
 from pw_foundation.log import get_logger
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
+from pagespring.liveness import CrawlProgress
 from pagespring.patterns import _gitbook
 
 log = get_logger(__name__)
@@ -29,6 +30,8 @@ def _slug(url: str) -> str:
 
 class GitBookPattern:
     name = "gitbook"
+    single_fetch = False
+    opt_in = False
 
     def match(self, url: str) -> bool:
         return urlparse(url).netloc.lower().endswith(".gitbook.io")
@@ -49,16 +52,19 @@ class GitBookPattern:
 
         _f, llms = http.fetch_text(f"{base}/llms.txt")
         pages = _gitbook.discover_pages(llms, section)
-        truncated = len(pages) > _MAX_PAGES
+        cap = http.page_cap(_MAX_PAGES)
+        truncated = len(pages) > cap
         if truncated:
-            log.warning("gitbook.truncated", found=len(pages), cap=_MAX_PAGES)
-            pages = pages[:_MAX_PAGES]
+            log.warning("gitbook.truncated", found=len(pages), cap=cap)
+            pages = pages[:cap]
 
         raw_dir = workdir / "raw"
         raw_dir.mkdir(parents=True, exist_ok=True)
         saved = 0
         lost = 0
+        progress = CrawlProgress("gitbook")
         for i, page in enumerate(pages):
+            progress.report(staged=saved, lost=lost)
             try:
                 _m, md = http.fetch_text(page)
                 html = ""
@@ -77,9 +83,7 @@ class GitBookPattern:
             stem = urlparse(page).path.rstrip("/").rsplit("/", 1)[-1] or "page.md"
             if not stem.endswith(".md"):
                 stem += ".md"  # normalize globs *.md; a miss here is silent content loss
-            (raw_dir / f"{i:04d}-{stem}").write_text(
-                f"<!-- source: {page} -->\n\n{clean}\n", encoding="utf-8"
-            )
+            raw_io.write_page(raw_dir, f"{i:04d}-{stem}", f"<!-- source: {page} -->\n\n{clean}\n")
             saved += 1
             http.polite_sleep()
 
@@ -98,7 +102,7 @@ class GitBookPattern:
         )
 
     def normalize(self, acq: AcquireResult, workdir: Path) -> Path:
-        parts = [p.read_text(encoding="utf-8") for p in sorted(acq.raw_dir.glob("*.md"))]
+        parts = [raw_io.read_page(p) for p in raw_io.pages(acq.raw_dir, "*.md")]
         out = workdir / f"{acq.slug}.md"
         out.write_text("\n\n---\n\n".join(parts), encoding="utf-8")
         log.info("gitbook.normalize", slug=acq.slug, out=str(out), pages=len(parts))

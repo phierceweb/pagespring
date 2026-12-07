@@ -82,8 +82,11 @@ def run_renormalize(slug: str) -> RenormalizeResult:
         if sha256 == m["sha256"] and deliverable_intact(incoming_dir, m):
             log.info("renormalize.unchanged", pattern=pattern.name, slug=slug, sha256=sha256)
             derived = (acq.pages, acq.lost, acq.spreads_split)
+            stale = manifest.stamp_normalized(m, m.get("route"))
             if derived != (m["pages"], m.get("lost") or 0, m.get("spreads_split") or 0):
                 m["pages"], m["lost"], m["spreads_split"] = derived
+                stale = True
+            if stale:
                 manifest.write_manifest(incoming_dir, m)
             return {
                 "pattern": pattern.name,
@@ -114,6 +117,7 @@ def run_renormalize(slug: str) -> RenormalizeResult:
         m["localized_sha256"] = None  # sha256 above describes the file on disk again
         m.pop("image_pass_open", None)
         m["pages"], m["lost"], m["spreads_split"] = acq.pages, acq.lost, acq.spreads_split
+        manifest.stamp_normalized(m, m.get("route"))
         bundled = stage_bundled_images(clean, staged, incoming_dir)
         if bundled is not None:
             m["images"], m["localized_sha256"] = bundled, sha256

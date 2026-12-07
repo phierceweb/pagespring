@@ -171,6 +171,7 @@ def _part(member: Path, raw_dir: Path, text: str) -> str:
 class ArchiveDownloadPattern:
     name = "archive_download"
     single_fetch = True  # one-URL source; refresh may probe its stored validators
+    opt_in = False
 
     def match(self, url: str) -> bool:
         path = urlparse(url).path.lower()

@@ -7,15 +7,13 @@ import re
 import time
 from urllib.parse import quote, urlsplit
 
-from pw_core.fetch import Body, Fetcher, Validators
-from pw_core.fetch._host import encode_host
+from pw_core.fetch import Body, Fetcher, Validators, encode_host
 from pw_foundation.exceptions import ClientError, InvalidInputError
-from pw_foundation.utils.env import resolve_int, resolve_str
+from pw_foundation.utils.env import resolve_float, resolve_int, resolve_str
 
 from pagespring import __version__
 
 __all__ = [
-    "Body",
     "Validators",
     "check_download_budget",
     "fetch_body",
@@ -23,6 +21,7 @@ __all__ = [
     "fetch_bytes_meta",
     "fetch_text",
     "not_modified",
+    "page_cap",
     "polite_sleep",
     "post_form",
 ]
@@ -160,6 +159,24 @@ def post_form(
     return body.final_url, body.text()
 
 
-def polite_sleep(seconds: float = 0.25) -> None:
-    """Sleep between crawl requests to avoid hammering the source."""
-    time.sleep(seconds)
+_CRAWL_DELAY_S_DEFAULT = 0.25
+_CRAWL_DELAY_ENV_VAR = "PAGESPRING_CRAWL_DELAY_S"
+_MAX_PAGES_ENV_VAR = "PAGESPRING_MAX_PAGES"
+
+
+def crawl_delay_s() -> float:
+    """Seconds between crawl requests: PAGESPRING_CRAWL_DELAY_S, else the default; never negative."""
+    n: float = resolve_float(None, _CRAWL_DELAY_ENV_VAR, default=_CRAWL_DELAY_S_DEFAULT)
+    return n if n >= 0 else _CRAWL_DELAY_S_DEFAULT
+
+
+def polite_sleep(seconds: float | None = None) -> None:
+    """Sleep the crawl delay between requests; a caller's own ``seconds`` wins when it is longer."""
+    delay = crawl_delay_s()
+    time.sleep(delay if seconds is None else max(seconds, delay))
+
+
+def page_cap(default: int) -> int:
+    """A pattern's page cap: ``default``, lowered to PAGESPRING_MAX_PAGES when that is positive."""
+    n: int = resolve_int(None, _MAX_PAGES_ENV_VAR, default=0)
+    return min(default, n) if n > 0 else default

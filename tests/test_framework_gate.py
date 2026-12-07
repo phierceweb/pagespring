@@ -33,7 +33,24 @@ BREACHES = [
         "from bs4 import BeautifulSoup\n\n\ndef f(m):\n    return BeautifulSoup(m, 'html.parser')\n",
         "BeautifulSoup",
     ),
+    ("def f(raw_dir, t):\n    (raw_dir / 'a.html').write_text(t)\n", "raw-write_text"),
+    ("def f(acq):\n    return [p for p in acq.raw_dir.glob('*.html')]\n", "raw-glob"),
+    ("def f(raw_dir):\n    return (raw_dir / 'a.md').read_text()\n", "raw-read_text"),
 ]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "def f(out, t):\n    out.write_text(t)\n",
+        "def f(acq):\n    return acq.workdir.glob('*.html')\n",
+        "def f(raw_dirs):\n    return raw_dirs.read_text()\n",
+    ],
+)
+def test_page_io_on_other_paths_passes(source, tmp_path):
+    ok = tmp_path / "ok.py"
+    ok.write_text(source, encoding="utf-8")
+    assert _run(ok).returncode == 0
 
 
 def _run(*paths: Path) -> subprocess.CompletedProcess[str]:

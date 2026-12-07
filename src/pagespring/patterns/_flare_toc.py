@@ -129,7 +129,7 @@ class _Reader:
 
 
 def _read_define(text: str, source: str) -> Any:
-    reader = _Reader(text.lstrip("﻿"), source)
+    reader = _Reader(text.lstrip("\ufeff"), source)
     reader.take("define")
     reader.take("(")
     found = reader.value()

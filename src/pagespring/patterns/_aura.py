@@ -28,14 +28,22 @@ def site_from_shell(page_url: str, html: str) -> AuraSite:
     """The Aura endpoint and client context a community page shell bootstraps with.
 
     Raises:
-        InvalidInputError: the page carries no Aura bootstrap, so it is not an Experience Cloud site.
+        InvalidInputError: the page carries no Aura bootstrap, so it is not an Experience Cloud site,
+            or its bootstrap's context is not a JSON object.
     """
     m = _BOOTSTRAP_RE.search(html)
     if not m:
         raise InvalidInputError(
             f"{page_url} carries no Aura bootstrap script — not a Salesforce Experience Cloud page."
         )
-    boot = json.loads(unquote(m.group(2)))
+    try:
+        boot = json.loads(unquote(m.group(2)))
+    except json.JSONDecodeError:
+        boot = None
+    if not isinstance(boot, dict):
+        raise InvalidInputError(
+            f"{page_url}'s Aura bootstrap script carries no readable Aura context."
+        )
     context = {
         "mode": boot.get("mode", "PROD"),
         "fwuid": boot.get("fwuid"),

@@ -8,18 +8,22 @@ from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup, Tag
+from pw_foundation.exceptions import PreconditionError
 from pw_foundation.log import get_logger
 from pw_foundation.utils.io import atomic_write_json
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
+from pagespring.liveness import CrawlProgress
 from pagespring.patterns._openstax_toc import TREE_NAME, book_tree, raw_headings
+from pagespring.patterns._raw_ledger import Fetched, Ledger, read_ledger, write_ledger
 from pagespring.patterns._site import flatten_responsive_images
 from pagespring.patterns._soup import parse_html
 
 log = get_logger(__name__)
 
 _MAX = 1500  # page cap — the largest OpenStax books run a few hundred pages
+_WALK_GUARD = 1500  # Prev links followed back to the first page
 _TITLE_SUFFIX = " | OpenStax"
 
 
@@ -74,6 +78,8 @@ def _extract(soup: BeautifulSoup, page_url: str) -> str | None:
         node = main
     for junk in node.find_all(["script", "style"]):
         junk.decompose()
+    for frame in node.find_all("iframe"):
+        frame.clear()
     flatten_responsive_images(node)
     for img in node.find_all("img"):
         src = img.get("src")
@@ -87,13 +93,39 @@ def _extract(soup: BeautifulSoup, page_url: str) -> str | None:
     return inner or None
 
 
-def _walk_to_first(seed: str) -> tuple[str, str]:
-    """Follow Prev links from ``seed`` to the book's first page and return its ``(url, html)``,
-    bounded by ``_MAX`` and cycle-guarded."""
+def _staged(source: str, content: str) -> str:
+    return f"<!-- source: {source} -->\n<section>\n{content}\n</section>\n"
+
+
+def _replay(acq: AcquireResult, ledger: Ledger) -> list[str]:
+    """The ledger's pages extracted in chain order, setting ``acq.pages`` and ``acq.lost``.
+
+    Raises:
+        PreconditionError: the ledger was written by another crawler.
+    """
+    if ledger.strategy != OpenStaxPattern.name:
+        raise PreconditionError(f"{acq.raw_dir} was crawled by {ledger.strategy!r}, not openstax")
+    parts: list[str] = []
+    lost = ledger.fetch_lost
+    for page in ledger.pages:
+        path = raw_io.find(acq.raw_dir, page.file)
+        content = _extract(parse_html(raw_io.read_page(path)), page.url) if path else None
+        if content is None:
+            lost += 1
+            continue
+        # As a fragment written to raw/ and read back came out.
+        parts.append(_staged(page.url, content).replace("\r\n", "\n").replace("\r", "\n"))
+    acq.pages, acq.lost = len(parts), lost
+    return parts
+
+
+def _walk_to_first(seed: str) -> tuple[str, str, str]:
+    """Follow Prev links from ``seed`` to the book's first page and return its ``(url, final,
+    html)``, bounded by ``_WALK_GUARD`` and cycle-guarded."""
     url = seed
     seen: set[str] = set()
-    _f, html = http.fetch_text(url)
-    for _ in range(_MAX):
+    final, html = http.fetch_text(url)
+    for _ in range(_WALK_GUARD):
         seen.add(url)
         prev = _nav_href(parse_html(html), "Previous Page")
         if not prev:
@@ -103,12 +135,14 @@ def _walk_to_first(seed: str) -> tuple[str, str]:
             break
         url = nxt
         http.polite_sleep()
-        _f, html = http.fetch_text(url)
-    return url, html
+        final, html = http.fetch_text(url)
+    return url, final, html
 
 
 class OpenStaxPattern:
     name = "openstax"
+    single_fetch = False
+    opt_in = False
 
     def match(self, url: str) -> bool:
         p = urlparse(url)
@@ -119,7 +153,7 @@ class OpenStaxPattern:
         origin = f"{p.scheme}://{p.netloc}"
         slug = _slug(url)
 
-        first_url, html = _walk_to_first(_seed(url, origin))
+        first_url, final, html = _walk_to_first(_seed(url, origin))
 
         raw_dir = workdir / "raw"
         raw_dir.mkdir(parents=True, exist_ok=True)
@@ -130,18 +164,22 @@ class OpenStaxPattern:
         lost = 0
         i = 0
         truncated = False
+        cap = http.page_cap(_MAX)
+        progress = CrawlProgress("openstax")
         book_title: str | None = None
         tree: dict[str, object] | None = None
+        ledger = Ledger(strategy=self.name)
         while cur is not None:
+            progress.report(staged=saved, lost=lost)
             if cur in visited:
                 break  # cycle guard
-            if i >= _MAX:
+            if i >= cap:
                 truncated = True
                 break
             visited.add(cur)
             if i > 0:  # the first page's html is already in hand from the Prev-walk
                 try:
-                    _f, html = http.fetch_text(cur)
+                    final, html = http.fetch_text(cur)
                 except Exception as exc:
                     # The chain is the only way forward, so a dead link strands
                     # every page after it — partial, not merely one page lost.
@@ -153,12 +191,10 @@ class OpenStaxPattern:
                 book_title = _book_title(soup)
             if tree is None:
                 tree = book_tree(html)
-            content = _extract(soup, cur)
-            if content:
-                (raw_dir / f"{i:04d}.html").write_text(
-                    f"<!-- source: {cur} -->\n<section>\n{content}\n</section>\n",
-                    encoding="utf-8",
-                )
+            name = f"{i:04d}.html"
+            raw_io.write_page(raw_dir, name, html)
+            ledger.pages.append(Fetched(name, cur, final))
+            if _extract(soup, cur):
                 saved += 1
             else:
                 lost += 1
@@ -170,8 +206,9 @@ class OpenStaxPattern:
             cur = urljoin(cur, nxt)
             http.polite_sleep()
 
+        write_ledger(raw_dir, ledger)
         if truncated:
-            log.warning("openstax.capped", saved=saved, cap=_MAX)
+            log.warning("openstax.capped", saved=saved, cap=cap)
         if tree is None:
             log.warning("openstax.book_tree_missing", url=url)
         else:
@@ -197,7 +234,11 @@ class OpenStaxPattern:
 
     def normalize(self, acq: AcquireResult, workdir: Path) -> Path:
         title = acq.title or acq.slug.replace("-", " ").title()
-        parts = [p.read_text(encoding="utf-8") for p in sorted(acq.raw_dir.glob("*.html"))]
+        ledger = read_ledger(acq.raw_dir)
+        if ledger is None:
+            parts = [raw_io.read_page(p) for p in raw_io.pages(acq.raw_dir, "*.html")]
+        else:
+            parts = _replay(acq, ledger)
         headings = raw_headings(acq.raw_dir, parts)
         body = list(parts)
         for index, heading in reversed(headings):

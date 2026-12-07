@@ -12,8 +12,9 @@ from urllib.parse import urljoin, urlparse
 from pw_foundation.exceptions import InvalidInputError
 from pw_foundation.log import get_logger
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
+from pagespring.liveness import CrawlProgress
 from pagespring.patterns._site import absolutize_refs, flatten_responsive_images
 from pagespring.patterns._soup import parse_html
 
@@ -121,6 +122,8 @@ def _blocked(probe: str) -> bool:
 
 class MicrosoftSupportPattern:
     name = "microsoft_support"
+    single_fetch = False
+    opt_in = False
 
     def match(self, url: str) -> bool:
         return urlparse(url).netloc.lower() == "support.microsoft.com"
@@ -139,9 +142,10 @@ class MicrosoftSupportPattern:
                     seen.add(full)
                     links.append(full)
 
-        truncated = sitemap_aborted or len(links) > _MAX
-        if len(links) > _MAX:
-            log.warning("microsoft_support.capped", found=len(links), cap=_MAX)
+        cap = http.page_cap(_MAX)
+        truncated = sitemap_aborted or len(links) > cap
+        if len(links) > cap:
+            log.warning("microsoft_support.capped", found=len(links), cap=cap)
 
         raw_dir = workdir / "raw"
         raw_dir.mkdir(parents=True, exist_ok=True)
@@ -149,8 +153,10 @@ class MicrosoftSupportPattern:
         lost = 0
         failed_cooldowns = 0  # consecutive cooldown-retries that still 403'd
         last_good: str | None = None
-        todo = links[:_MAX]
+        todo = links[:cap]
+        progress = CrawlProgress("microsoft_support")
         for i, link in enumerate(todo):
+            progress.report(staged=saved, lost=lost)
             # A retired or restricted article also answers 403, so a block counts only
             # once an article that loaded before — or, with none yet, this one — is refused.
             if failed_cooldowns >= _MAX_FAILED_COOLDOWNS and _blocked(last_good or link):
@@ -189,9 +195,10 @@ class MicrosoftSupportPattern:
                 continue  # a title-less chrome shell scraped off the hub, not an article
             if not title:
                 title = link.rstrip("/").rsplit("/", 1)[-1].replace("-", " ").capitalize()
-            (raw_dir / f"{i:04d}.html").write_text(
+            raw_io.write_page(
+                raw_dir,
+                f"{i:04d}.html",
                 f"<!-- source: {link} -->\n<section>\n<h2>{_html.escape(title)}</h2>\n{body}\n</section>\n",
-                encoding="utf-8",
             )
             saved += 1
 
@@ -207,7 +214,7 @@ class MicrosoftSupportPattern:
 
     def normalize(self, acq: AcquireResult, workdir: Path) -> Path:
         title = acq.slug.replace("-", " ").title()
-        parts = [p.read_text(encoding="utf-8") for p in sorted(acq.raw_dir.glob("*.html"))]
+        parts = [raw_io.read_page(p) for p in raw_io.pages(acq.raw_dir, "*.html")]
         if not parts:
             # The wrapper alone is non-empty, so staging would accept it and clear
             # the good deliverable it replaces.

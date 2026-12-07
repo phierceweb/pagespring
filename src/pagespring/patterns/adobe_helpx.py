@@ -11,8 +11,9 @@ from bs4.element import Tag
 from pw_foundation.exceptions import InvalidInputError
 from pw_foundation.log import get_logger
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
+from pagespring.liveness import CrawlProgress
 from pagespring.patterns._site import absolutize_refs, flatten_responsive_images, strip_scripts
 from pagespring.patterns._soup import parse_html
 
@@ -34,6 +35,8 @@ _ROBOTS_DENY = ("/photoshop-elements-editor/", "/premiere-elements-editor/")
 
 class AdobeHelpxPattern:
     name = "adobe_helpx"
+    single_fetch = False
+    opt_in = False
 
     def match(self, url: str) -> bool:
         p = urlparse(url)
@@ -88,16 +91,19 @@ class AdobeHelpxPattern:
                 f"{guide_url} lists no topics — helpx keeps the index in ul.tocList; "
                 "the guide layout may have changed."
             )
-        truncated = len(topics) > _MAX_PAGES
+        cap = http.page_cap(_MAX_PAGES)
+        truncated = len(topics) > cap
         if truncated:
-            log.warning("adobe_helpx.capped", found=len(topics), cap=_MAX_PAGES)
-            topics = topics[:_MAX_PAGES]
+            log.warning("adobe_helpx.capped", found=len(topics), cap=cap)
+            topics = topics[:cap]
 
         raw_dir = workdir / "raw"
         raw_dir.mkdir(parents=True, exist_ok=True)
         saved = 0
         lost = 0
+        progress = CrawlProgress("adobe_helpx")
         for i, topic in enumerate(topics):
+            progress.report(staged=saved, lost=lost)
             try:
                 final, body = http.fetch_text(topic)
             except Exception as exc:
@@ -112,8 +118,10 @@ class AdobeHelpxPattern:
                 http.polite_sleep()
                 continue
             stem = urlparse(topic).path.strip("/").replace("/", "-").removesuffix(".html")
-            (raw_dir / f"{i:04d}-{stem}.html").write_text(
-                f"<!-- source: {topic} -->\n<section>\n{fragment}\n</section>\n", encoding="utf-8"
+            raw_io.write_page(
+                raw_dir,
+                f"{i:04d}-{stem}.html",
+                f"<!-- source: {topic} -->\n<section>\n{fragment}\n</section>\n",
             )
             saved += 1
             http.polite_sleep()
@@ -130,7 +138,7 @@ class AdobeHelpxPattern:
 
     def normalize(self, acq: AcquireResult, workdir: Path) -> Path:
         title = acq.title or f"{acq.slug.replace('-', ' ').title()} User Guide"
-        parts = [p.read_text(encoding="utf-8") for p in sorted(acq.raw_dir.glob("*.html"))]
+        parts = [raw_io.read_page(p) for p in raw_io.pages(acq.raw_dir, "*.html")]
         doc = (
             '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
             f"<title>{_html.escape(title)}</title></head>\n<body>\n"

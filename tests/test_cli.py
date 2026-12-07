@@ -12,7 +12,7 @@ import pytest
 from typer.testing import CliRunner
 
 import pagespring.cli as climod
-from pagespring import _cli_corpus, _cli_ingest, manifest
+from pagespring import _cli_corpus, _cli_ingest, http, manifest
 from pagespring.cli import app
 from pagespring.config import cfg
 from pagespring.orchestrate import AcquireError, EmptyOutputError, NoPatternError
@@ -90,6 +90,15 @@ def test_ingest_no_pattern_exits_2(monkeypatch):
     r = runner.invoke(app, ["ingest", "https://example.com/x"])
     assert r.exit_code == 2
     assert "no pattern matched" in r.output.lower()
+
+
+def test_ingest_of_a_shell_with_an_unreadable_aura_context_exits_2(monkeypatch, tmp_path):
+    page = '<html><script src="/s/sfsites/l/notjson/bootstrap.js"></script></html>'
+    monkeypatch.setenv("INCOMING_DIR", str(tmp_path))
+    monkeypatch.setattr(http, "fetch_text", lambda url, *a, **k: (url, page))
+    r = runner.invoke(app, ["ingest", "https://help.acme.example/s/article/A"])
+    assert r.exit_code == 2
+    assert "Aura context" in r.output
 
 
 def test_ingest_empty_output_exits_3(monkeypatch):
@@ -1025,3 +1034,30 @@ def test_a_staged_batch_line_counts_pages_in_words(pages, shown):
     outcome = {"line": 1, "url": "u", "status": "staged", "detail": "", "result": result}
 
     assert _cli_ingest._batch_line(outcome) == f"line 1: u → s: staged {shown}"
+
+
+_SPEC = {
+    "openapi": "3.0.0",
+    "info": {"title": "T API", "version": "1"},
+    "paths": {"/a": {"get": {"summary": "A", "responses": {"200": {"description": "ok"}}}}},
+}
+
+
+@pytest.mark.parametrize(("level", "shown"), [("INFO", True), ("WARNING", False)])
+def test_a_real_cli_run_logs_at_the_configured_level(tmp_path, level, shown):
+    """The suite runs with structlog's logger cache off; a real run caches each module logger on
+    first use, so the level ``setup_logging`` sets must still reach a logger made at import."""
+    spec = tmp_path / "spec.json"
+    spec.write_text(json.dumps(_SPEC), encoding="utf-8")
+    env = {**os.environ, "INCOMING_DIR": str(tmp_path / "incoming"), "LOG_LEVEL": level}
+    result = subprocess.run(
+        [sys.executable, "-m", "pagespring.cli", "ingest", str(spec)],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=tmp_path,
+        check=False,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert ("ingest.done" in result.stderr) is shown

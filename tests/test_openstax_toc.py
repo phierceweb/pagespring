@@ -469,3 +469,15 @@ def test_a_kept_tree_holding_a_lone_surrogate_reads_as_unreadable(tmp_path, spy)
     (tmp_path / TREE_NAME).write_text(json.dumps(tree), encoding="utf-8")  # ensure_ascii escapes it
     assert raw_headings(tmp_path, _parts(_SLUGS)) == []
     assert _reasons(spy) == ["unreadable_tree"]
+
+
+def test_a_kept_tree_nested_too_deep_off_contents_reads_as_unreadable(tmp_path, spy):
+    """``toc_nodes`` walks ``contents`` only; the depth half of the write guard covers any key."""
+    tree = _tree()
+    extra: dict = {}
+    for _ in range(401):
+        extra = {"x": extra}
+    tree["extra"] = extra
+    (tmp_path / TREE_NAME).write_text(json.dumps(tree), encoding="utf-8")
+    assert raw_headings(tmp_path, _parts(_SLUGS)) == []
+    assert _reasons(spy) == ["unreadable_tree"]

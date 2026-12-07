@@ -7,7 +7,7 @@ import pytest
 from pw_foundation.exceptions import InvalidInputError
 from structlog.testing import capture_logs
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.config import cfg
 from pagespring.patterns import _fluidtopics, _toc_stage
 from pagespring.patterns.docs_probe import DocsProbePattern
@@ -139,7 +139,7 @@ def _acquire(tmp_path, base=f"{_BASE}r/widget-pro/15.0/en", slug="vendor", title
 
 
 def _staged(acq) -> list[str]:
-    return [p.read_text(encoding="utf-8") for p in sorted(acq.raw_dir.glob("*.html"))]
+    return [raw_io.read_page(p) for p in raw_io.pages(acq.raw_dir, "*.html")]
 
 
 # --- detection --------------------------------------------------------------
@@ -288,7 +288,7 @@ def test_topics_are_staged_in_toc_order_under_their_reader_urls(tmp_path, monkey
         for name in ("intro", "setup", "wiring", "busses")
     ]
     assert (acq.kind, acq.pages, acq.lost, acq.truncated) == ("html", 4, 0, False)
-    assert [p.name for p in sorted(acq.raw_dir.glob("*.html"))][0] == "0000-topics-intro.html"
+    assert [p.name for p in raw_io.pages(acq.raw_dir, "*.html")][0] == "0000-topics-intro.html.gz"
 
 
 def test_the_toc_title_heads_each_topic_and_its_sections_sit_below(tmp_path, monkeypatch):
@@ -479,7 +479,7 @@ def test_a_portal_under_a_path_reads_the_api_beside_its_shell(tmp_path, monkeypa
     assert acq.pages == 4 and f"{base}api/khub/maps" in seen
     intro = f"{base}r/widget-pro/15.0/en/topics/intro.html"
     assert _staged(acq)[0].startswith(f"<!-- source: {intro} -->")
-    assert [p.name for p in sorted(acq.raw_dir.glob("*.html"))][0] == "0000-topics-intro.html"
+    assert [p.name for p in raw_io.pages(acq.raw_dir, "*.html")][0] == "0000-topics-intro.html.gz"
 
 
 def test_a_topic_repeating_another_title_and_body_is_staged_once(tmp_path, monkeypatch):
@@ -619,3 +619,22 @@ def test_robots_is_read_from_the_host_root_for_a_portal_under_a_path(tmp_path, m
     _acquire(tmp_path, base=seed)
 
     assert "https://www.vendor.example/robots.txt" in seen
+
+
+def test_a_repeated_topic_is_dropped_before_it_is_cleaned(tmp_path, monkeypatch):
+    toc = json.loads(json.dumps(_TOC))
+    toc[1]["children"][0]["title"] = "Wiring"
+    _serve(monkeypatch, _pages(topics={**_TOPICS, "busses": _TOPICS["wiring"]}, toc=toc))
+    cleaned: list[str] = []
+    real = _fluidtopics.clean_topic
+
+    def spy(body, **kw):
+        cleaned.append(kw["title"])
+        return real(body, **kw)
+
+    monkeypatch.setattr(_fluidtopics, "clean_topic", spy)
+
+    acq = _acquire(tmp_path)
+
+    assert (acq.pages, acq.lost) == (3, 0)
+    assert cleaned.count("Wiring") == 1

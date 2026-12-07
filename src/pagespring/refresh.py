@@ -42,7 +42,7 @@ def refresh_slug(slug: str) -> RefreshOutcome:
     # Validators vouch for one response of source_url, never a crawl or the staged copy;
     # an acquire that fetched the PDF from another URL records none.
     pattern = pattern_by_name(m.get("pattern") or "")
-    if m.get("kind") == "pdf" or getattr(pattern, "single_fetch", False):
+    if m.get("kind") == "pdf" or (pattern is not None and pattern.single_fetch):
         etag, last_modified = m.get("etag"), m.get("last_modified")
         intact = (etag or last_modified) and deliverable_intact(incoming_dir, m)
         if intact and http.not_modified(m["source_url"], etag=etag, last_modified=last_modified):

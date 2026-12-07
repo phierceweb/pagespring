@@ -3,7 +3,7 @@
 import pytest
 from pw_foundation.exceptions import InvalidInputError
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.patterns import _asciidoctor
 
 _BASE = "https://manual.vendor.example/mi/bo/kit10/en"
@@ -82,9 +82,7 @@ def test_repeated_nav_does_not_refetch(tmp_path, fetched):
 
 def test_extracts_content_and_drops_chrome(tmp_path, fetched):
     _asciidoctor.acquire(f"{_BASE}/index.html", tmp_path, slug="x", title=None)
-    merged = "\n".join(
-        p.read_text(encoding="utf-8") for p in sorted((tmp_path / "raw").glob("*.html"))
-    )
+    merged = "\n".join(raw_io.read_page(p) for p in raw_io.pages((tmp_path / "raw"), "*.html"))
 
     assert "It senses." in merged
     assert "Plug it in." in merged
@@ -95,9 +93,7 @@ def test_extracts_content_and_drops_chrome(tmp_path, fetched):
 
 def test_image_refs_are_absolutized(tmp_path, fetched):
     _asciidoctor.acquire(f"{_BASE}/index.html", tmp_path, slug="x", title=None)
-    merged = "\n".join(
-        p.read_text(encoding="utf-8") for p in sorted((tmp_path / "raw").glob("*.html"))
-    )
+    merged = "\n".join(raw_io.read_page(p) for p in raw_io.pages((tmp_path / "raw"), "*.html"))
 
     assert f"{_BASE}/images/panel.svg" in merged
 
@@ -112,7 +108,7 @@ def test_standard_asciidoctor_content_id_also_works(tmp_path, monkeypatch):
     acq = _asciidoctor.acquire(f"{_BASE}/index.html", tmp_path, slug="x", title=None)
 
     assert acq.pages == 1
-    assert "Body." in (tmp_path / "raw" / "0000-index.html").read_text(encoding="utf-8")
+    assert "Body." in raw_io.read_page(raw_io.find(tmp_path / "raw", "0000-index.html"))
 
 
 def test_missing_content_container_raises(tmp_path, monkeypatch):
@@ -153,7 +149,7 @@ def test_entry_page_leads_the_deliverable(tmp_path, fetched):
     """Discovery order is the author's reading order — the nav lists chapters in
     sequence, so a lexical sort of opaque filenames would scramble them."""
     _asciidoctor.acquire(f"{_BASE}/index.html", tmp_path, slug="x", title=None)
-    first = sorted((tmp_path / "raw").glob("*.html"))[0].read_text(encoding="utf-8")
+    first = raw_io.read_page(raw_io.pages(tmp_path / "raw", "*.html")[0])
 
     assert "Welcome to the manual." in first
 
@@ -167,17 +163,15 @@ def test_docs_probe_routes_asciidoctor(tmp_path, fetched):
 
     assert acq.kind == "html"
     assert acq.pages == 3
-    assert "Welcome to the manual." in (tmp_path / "raw" / "0000-index.html").read_text(
-        encoding="utf-8"
+    assert "Welcome to the manual." in raw_io.read_page(
+        raw_io.find(tmp_path / "raw", "0000-index.html")
     )
 
 
 def test_inner_container_wins_over_the_stock_wrapper(tmp_path, fetched):
     """A grouped selector returns the stock wrapper and drags in the search chrome."""
     _asciidoctor.acquire(f"{_BASE}/index.html", tmp_path, slug="x", title=None)
-    merged = "\n".join(
-        p.read_text(encoding="utf-8") for p in sorted((tmp_path / "raw").glob("*.html"))
-    )
+    merged = "\n".join(raw_io.read_page(p) for p in raw_io.pages((tmp_path / "raw"), "*.html"))
 
     assert "No more search results." not in merged
     assert "searchresults" not in merged
@@ -325,9 +319,7 @@ def test_directory_seed_resolves_assets_inside_the_directory(tmp_path, monkeypat
     monkeypatch.setattr(http, "polite_sleep", lambda *a, **k: None)
 
     _asciidoctor.acquire(_BASE, tmp_path, slug="x", title=None)
-    merged = "\n".join(
-        p.read_text(encoding="utf-8") for p in sorted((tmp_path / "raw").glob("*.html"))
-    )
+    merged = "\n".join(raw_io.read_page(p) for p in raw_io.pages((tmp_path / "raw"), "*.html"))
 
     assert f"{_BASE}/images/panel.svg" in merged
 
@@ -375,9 +367,7 @@ def test_link_redirecting_out_of_the_manual_is_dropped(tmp_path, monkeypatch):
     monkeypatch.setattr(http, "polite_sleep", lambda *a, **k: None)
 
     _asciidoctor.acquire(f"{_BASE}/index.html", tmp_path, slug="x", title=None)
-    merged = "\n".join(
-        p.read_text(encoding="utf-8") for p in sorted((tmp_path / "raw").glob("*.html"))
-    )
+    merged = "\n".join(raw_io.read_page(p) for p in raw_io.pages((tmp_path / "raw"), "*.html"))
 
     assert "BUY NOW" not in merged
 
@@ -469,7 +459,8 @@ def test_stalled_crawl_stops_and_reports_truncated(tmp_path, monkeypatch):
 
     assert acq.truncated is True, "a stalled crawl must report truncated"
     assert acq.pages == 1  # only the entry page ever staged
-    assert len(list(acq.raw_dir.glob("*.html"))) == 1
+    files = raw_io.pages(acq.raw_dir, "*.html")
+    assert [p.suffix for p in files] == [".gz"]
 
 
 def test_watchdog_disabled_lets_a_slow_but_progressing_crawl_finish(tmp_path, monkeypatch):

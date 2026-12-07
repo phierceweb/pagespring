@@ -15,8 +15,9 @@ from pw_foundation.log import get_logger
 from pw_foundation.utils.hashing import content_hash
 from pw_foundation.utils.slugify import slugify
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
+from pagespring.liveness import CrawlProgress
 from pagespring.patterns._site import (
     absolutize_refs,
     flatten_responsive_images,
@@ -219,8 +220,11 @@ def acquire(url: str, workdir: Path, *, slug: str, title: str | None) -> Acquire
     hashes: set[str] = set()
     saved = lost = skipped = 0
     truncated = False
+    cap = http.page_cap(_MAX_PAGES)
+    progress = CrawlProgress("antora")
     for page, orphan in pending:
-        if saved >= _MAX_PAGES:
+        progress.report(staged=saved, lost=lost)
+        if saved >= cap:
             truncated = True
             break
         final, body = page, bodies.pop(page, None)
@@ -251,8 +255,10 @@ def acquire(url: str, workdir: Path, *, slug: str, title: str | None) -> Acquire
         staged.add(final)
         hashes.add(digest)
         stem = raw_stem(final[len(root) :])
-        (raw_dir / f"{saved:04d}-{stem}.html").write_text(
-            f"<!-- source: {final} -->\n<section>\n{fragment}\n</section>\n", encoding="utf-8"
+        raw_io.write_page(
+            raw_dir,
+            f"{saved:04d}-{stem}.html",
+            f"<!-- source: {final} -->\n<section>\n{fragment}\n</section>\n",
         )
         saved += 1
 
@@ -262,7 +268,7 @@ def acquire(url: str, workdir: Path, *, slug: str, title: str | None) -> Acquire
             f"yielded an article.doc container ({lost} lost) — the UI may have renamed it."
         )
     if truncated:
-        log.warning("antora.capped", saved=saved, cap=_MAX_PAGES, pending=len(pending))
+        log.warning("antora.capped", saved=saved, cap=cap, pending=len(pending))
 
     # One host serves many components, so the version's path names the manual.
     rel = root[len(site) :] if site and root.startswith(site) else urlparse(root).path

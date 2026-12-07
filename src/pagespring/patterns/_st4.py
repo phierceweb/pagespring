@@ -14,8 +14,9 @@ from pw_foundation.exceptions import InvalidInputError
 from pw_foundation.log import get_logger
 from pw_foundation.utils.slugify import slugify
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
+from pagespring.liveness import CrawlProgress
 from pagespring.patterns._site import (
     absolutize_refs,
     flatten_responsive_images,
@@ -173,9 +174,10 @@ def acquire(url: str, workdir: Path, *, slug: str, title: str | None) -> Acquire
     if project:
         slug = slugify(f"{slug}-{project}") or slug
         title = title or project
-    truncated = len(leaves) > _MAX_PAGES
+    cap = http.page_cap(_MAX_PAGES)
+    truncated = len(leaves) > cap
     if truncated:
-        log.warning("st4.capped", found=len(leaves), cap=_MAX_PAGES)
+        log.warning("st4.capped", found=len(leaves), cap=cap)
 
     raw_dir = workdir / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
@@ -183,11 +185,13 @@ def acquire(url: str, workdir: Path, *, slug: str, title: str | None) -> Acquire
     pending: list[str] = []
     saved = 0
     lost = 0
+    progress = CrawlProgress("st4")
     for depth, node, is_branch in flat:
+        progress.report(staged=saved, lost=lost)
         if is_branch:
             pending.append(toc_heading(depth, node.get("text", "")))
             continue
-        if saved >= _MAX_PAGES:
+        if saved >= cap:
             break
         href = node.get("href") or f"{node.get('id', '')}.html"
         page_url = f"{base}/{href}"
@@ -207,11 +211,12 @@ def acquire(url: str, workdir: Path, *, slug: str, title: str | None) -> Acquire
         # href is remote-controlled (treedata.json); flatten as the siblings do so
         # a nested path can't name a directory that was never created.
         stem = href.split("?", 1)[0].strip("/").replace("/", "-").removesuffix(".html") or "topic"
-        (raw_dir / f"{saved:04d}-{stem}.html").write_text(
+        raw_io.write_page(
+            raw_dir,
+            f"{saved:04d}-{stem}.html",
             f"<!-- source: {page_url} -->\n<section>\n"
             + "".join(pending)
             + f"\n{fragment}\n</section>\n",
-            encoding="utf-8",
         )
         pending.clear()
         saved += 1

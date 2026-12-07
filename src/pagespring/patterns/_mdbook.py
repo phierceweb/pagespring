@@ -16,10 +16,10 @@ from pw_foundation.log import get_logger
 from pw_foundation.utils.hashing import content_hash
 from pw_foundation.utils.slugify import slugify
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
 from pagespring.config import cfg
-from pagespring.liveness import ProgressWatchdog
+from pagespring.liveness import CrawlProgress, ProgressWatchdog
 from pagespring.patterns._site import (
     absolutize_refs,
     flatten_responsive_images,
@@ -164,9 +164,10 @@ def _print_chapters(html: str) -> list[Tag] | None:
 
 def _stage(raw_dir: Path, index: int, url: str, node: Tag, root: str) -> None:
     stem = raw_stem(url[len(root) :].removesuffix(".html"))
-    (raw_dir / f"{index:04d}-{stem}.html").write_text(
+    raw_io.write_page(
+        raw_dir,
+        f"{index:04d}-{stem}.html",
         f"<!-- source: {url} -->\n<section>\n{node.decode_contents()}\n</section>\n",
-        encoding="utf-8",
     )
 
 
@@ -186,14 +187,17 @@ def _crawl(
     chapters: list[_Chapter], *, root: str, raw_dir: Path, bodies: dict[str, str]
 ) -> tuple[int, int, bool]:
     """Stage each chapter page's ``<main>`` in TOC order: (saved, lost, truncated)."""
-    truncated = len(chapters) > _MAX_PAGES
+    cap = http.page_cap(_MAX_PAGES)
+    truncated = len(chapters) > cap
     if truncated:
-        log.warning("mdbook.capped", found=len(chapters), cap=_MAX_PAGES)
-    todo = chapters[:_MAX_PAGES]
+        log.warning("mdbook.capped", found=len(chapters), cap=cap)
+    todo = chapters[:cap]
     saved = lost = 0
     staged: set[str] = set()  # final URLs and content hashes
     watchdog = ProgressWatchdog(stall_after_s=cfg.CRAWL_STALL_AFTER_S, now=time.monotonic)
+    progress = CrawlProgress("mdbook")
     for chapter in todo:
+        progress.report(staged=saved, lost=lost)
         if watchdog.stalled():
             log.warning("mdbook.stalled", saved=saved, idle_s=round(watchdog.idle_s()))
             truncated = True

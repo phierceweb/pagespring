@@ -15,8 +15,9 @@ from pw_foundation.exceptions import InvalidInputError
 from pw_foundation.log import get_logger
 from pw_foundation.utils.slugify import slugify
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
+from pagespring.liveness import CrawlProgress
 from pagespring.patterns import _paligo
 from pagespring.patterns._site import (
     absolutize_refs,
@@ -27,7 +28,8 @@ from pagespring.patterns._soup import parse_html
 
 log = get_logger(__name__)
 
-_MAX_PAGES = 100  # API pages (per_page=100) — safety cap
+_MAX_API_CALLS = 100  # API pages fetched, a loop guard
+_MAX_ARTICLES = 10_000  # page cap: 100 API pages of 100
 
 
 _SCOPE_RE = re.compile(r"/(sections|categories)/(\d+)")
@@ -87,6 +89,8 @@ def _api_page(api_url: str, body: str, url: str) -> dict[str, Any]:
 
 class ZendeskHelpPattern:
     name = "zendesk_help"
+    single_fetch = False
+    opt_in = False
 
     def match(self, url: str) -> bool:
         p = urlparse(url)
@@ -111,19 +115,23 @@ class ZendeskHelpPattern:
         page_url: str | None = _articles_endpoint(url)
 
         articles: list[dict[str, Any]] = []
-        pages = 0
-        while page_url and pages < _MAX_PAGES:
+        calls = 0
+        cap = http.page_cap(_MAX_ARTICLES)
+        progress = CrawlProgress("zendesk_help")
+        while page_url and calls < _MAX_API_CALLS and len(articles) < cap:
+            progress.report(staged=len(articles), lost=0)
             _f, body = http.fetch_text(page_url)
             data = _api_page(page_url, body, url)
             # The single-article endpoint returns one "article"; the list ones "articles".
             single = data.get("article")
             articles.extend(data.get("articles") or ([single] if single else []))
             page_url = data.get("next_page")
-            pages += 1
+            calls += 1
             http.polite_sleep()
-        truncated = bool(page_url)
+        truncated = bool(page_url) or len(articles) > cap
         if truncated:
-            log.warning("zendesk_help.capped", fetched=pages, cap=_MAX_PAGES)
+            log.warning("zendesk_help.capped", articles=len(articles), calls=calls, cap=cap)
+            articles = articles[:cap]
 
         raw_dir = workdir / "raw"
         raw_dir.mkdir(parents=True, exist_ok=True)
@@ -131,9 +139,10 @@ class ZendeskHelpPattern:
             title = _html.escape(art.get("title", ""))
             src = art.get("html_url", "")
             body = self._clean_body(art.get("body", "") or "", src)
-            (raw_dir / f"{i:04d}.html").write_text(
+            raw_io.write_page(
+                raw_dir,
+                f"{i:04d}.html",
                 f"<!-- source: {src} -->\n<section>\n<h2>{title}</h2>\n{body}\n</section>\n",
-                encoding="utf-8",
             )
 
         slug = _slug(url, host_slug)
@@ -154,7 +163,7 @@ class ZendeskHelpPattern:
 
     def normalize(self, acq: AcquireResult, workdir: Path) -> Path:
         title = acq.slug.replace("-", " ").title()
-        parts = [p.read_text(encoding="utf-8") for p in sorted(acq.raw_dir.glob("*.html"))]
+        parts = [raw_io.read_page(p) for p in raw_io.pages(acq.raw_dir, "*.html")]
         doc = (
             '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
             f"<title>{_html.escape(title)} Help</title></head>\n<body>\n"

@@ -6,7 +6,7 @@ import re
 import pytest
 from pw_foundation.exceptions import InvalidInputError
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.config import cfg
 from pagespring.patterns import _toc_stage, _writerside
 from pagespring.patterns.docs_probe import DocsProbePattern
@@ -101,7 +101,7 @@ def _acquire(tmp_path, base=f"{_DIR}welcome.html", title="Welcome | Prod Documen
 
 
 def _staged(acq) -> list[str]:
-    return [p.read_text(encoding="utf-8") for p in sorted(acq.raw_dir.glob("*.html"))]
+    return [raw_io.read_page(p) for p in raw_io.pages(acq.raw_dir, "*.html")]
 
 
 def _joined(acq) -> str:
@@ -178,10 +178,10 @@ def test_raw_files_are_numbered_html_fragments(tmp_path, monkeypatch):
     _serve(monkeypatch, _PAGES)
     acq = _acquire(tmp_path)
     assert acq.kind == "html"
-    assert [p.name for p in sorted(acq.raw_dir.glob("*.html"))] == [
-        "0000-welcome.html",
-        "0001-a.html",
-        "0002-b.html",
+    assert [p.name for p in raw_io.pages(acq.raw_dir, "*.html")] == [
+        "0000-welcome.html.gz",
+        "0001-a.html.gz",
+        "0002-b.html.gz",
     ]
 
 

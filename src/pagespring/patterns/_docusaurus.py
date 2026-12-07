@@ -12,8 +12,9 @@ from bs4.element import Tag
 from pw_foundation.exceptions import InvalidInputError
 from pw_foundation.log import get_logger
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
+from pagespring.liveness import CrawlProgress
 from pagespring.patterns._site import absolutize_refs, flatten_responsive_images, strip_scripts
 from pagespring.patterns._soup import parse_html
 
@@ -73,16 +74,19 @@ def acquire(base_url: str, workdir: Path, *, slug: str, title: str | None) -> Ac
         raise InvalidInputError(f"{origin}/sitemap.xml is not a valid sitemap") from exc
     versions = _versions(locs, base)
     urls = [u for u in locs if _keep(u, base, versions)]
-    truncated = len(urls) > _MAX_PAGES
+    cap = http.page_cap(_MAX_PAGES)
+    truncated = len(urls) > cap
     if truncated:
-        log.warning("docusaurus.truncated", found=len(urls), cap=_MAX_PAGES)
-        urls = urls[:_MAX_PAGES]
+        log.warning("docusaurus.truncated", found=len(urls), cap=cap)
+        urls = urls[:cap]
 
     raw_dir = workdir / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
     saved = 0
     lost = 0
+    progress = CrawlProgress("docusaurus")
     for i, url in enumerate(urls):
+        progress.report(staged=saved, lost=lost)
         try:
             final, body = http.fetch_text(url)
         except Exception as exc:
@@ -97,8 +101,10 @@ def acquire(base_url: str, workdir: Path, *, slug: str, title: str | None) -> Ac
             http.polite_sleep()
             continue
         stem = urlparse(url).path.strip("/").replace("/", "-") or "index"
-        (raw_dir / f"{i:04d}-{stem}.html").write_text(
-            f"<!-- source: {url} -->\n<section>\n{fragment}\n</section>\n", encoding="utf-8"
+        raw_io.write_page(
+            raw_dir,
+            f"{i:04d}-{stem}.html",
+            f"<!-- source: {url} -->\n<section>\n{fragment}\n</section>\n",
         )
         saved += 1
         http.polite_sleep()

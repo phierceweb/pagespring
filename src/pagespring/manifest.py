@@ -14,7 +14,7 @@ from pagespring import __version__
 
 MANIFEST_NAME = "manifest.json"
 # Post-v1 keys are NotRequired — read them with .get, older files lack them.
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 
 class Manifest(TypedDict):
@@ -22,8 +22,11 @@ class Manifest(TypedDict):
 
     schema_version: int
     pagespring_version: str
+    # the version whose normalize last ran over this slug: set at ingest and by renormalize
+    normalized_by: NotRequired[str]
     source_url: str
     pattern: str
+    route: NotRequired[str]  # the docs_probe strategy or hand-off; absent for other patterns
     slug: str
     kind: str
     title: NotRequired[str | None]  # acquire-time source title; read via .get (v1 files lack it)
@@ -78,11 +81,13 @@ def build_manifest(
     lost: int = 0,
     spreads_split: int = 0,
     localized_sha256: str | None = None,
+    route: str | None = None,
 ) -> Manifest:
     """Assemble a manifest from one ingest's facts (stamps schema + version)."""
-    return {
+    record: Manifest = {
         "schema_version": SCHEMA_VERSION,
         "pagespring_version": __version__,
+        "normalized_by": __version__,
         "source_url": source_url,
         "pattern": pattern,
         "slug": slug,
@@ -103,6 +108,20 @@ def build_manifest(
         "images": images,
         "ingested_at": ingested_at,
     }
+    if route is not None:
+        record["route"] = route
+    return record
+
+
+def stamp_normalized(record: Manifest, route: str | None) -> bool:
+    """Record that this version's normalize ran over the slug, by ``route``; whether it changed."""
+    before = (record.get("normalized_by"), record.get("route"))
+    record["normalized_by"] = __version__
+    if route is None:
+        record.pop("route", None)
+    else:
+        record["route"] = route
+    return (record.get("normalized_by"), record.get("route")) != before
 
 
 def write_manifest(slug_dir: Path, manifest: Manifest) -> Path:

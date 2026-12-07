@@ -9,8 +9,9 @@ from urllib.parse import urlparse
 
 from pw_foundation.log import get_logger
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
+from pagespring.liveness import CrawlProgress
 from pagespring.patterns._gitbook import absolutize, strip_boilerplate
 from pagespring.patterns._site import under_section
 
@@ -75,6 +76,8 @@ def _slug(url: str, section: str | None) -> str:
 
 class LlmsTxtPattern:
     name = "llms_txt"
+    single_fetch = False
+    opt_in = False
 
     def match(self, url: str) -> bool:
         if _is_llms(url, *_LLMS_NAMES):
@@ -92,8 +95,8 @@ class LlmsTxtPattern:
         # body IS the deliverable; its .md citations are off-host noise.
         if _is_llms(llms_url, "llms-full.txt"):
             slug = _slug(url, section)
-            (raw_dir / "0000-llms-full.md").write_text(
-                f"<!-- source: {llms_url} -->\n\n{index}\n", encoding="utf-8"
+            raw_io.write_page(
+                raw_dir, "0000-llms-full.md", f"<!-- source: {llms_url} -->\n\n{index}\n"
             )
             log.info("llms_txt.acquire", llms=llms_url, full=True, pages=1, slug=slug)
             return AcquireResult(
@@ -113,14 +116,17 @@ class LlmsTxtPattern:
                 seen.add(m)
                 md_urls.append(m)
 
-        truncated = len(md_urls) > _MAX_PAGES
+        cap = http.page_cap(_MAX_PAGES)
+        truncated = len(md_urls) > cap
         if truncated:
-            log.warning("llms_txt.truncated", found=len(md_urls), cap=_MAX_PAGES)
-            md_urls = md_urls[:_MAX_PAGES]
+            log.warning("llms_txt.truncated", found=len(md_urls), cap=cap)
+            md_urls = md_urls[:cap]
 
         saved = 0
         lost = 0
+        progress = CrawlProgress("llms_txt")
         for i, mu in enumerate(md_urls):
+            progress.report(staged=saved, lost=lost)
             try:
                 _f, body = http.fetch_text(mu)
             except Exception as exc:
@@ -130,9 +136,7 @@ class LlmsTxtPattern:
             stem = urlparse(mu).path.rstrip("/").rsplit("/", 1)[-1] or "page.md"
             if not stem.endswith(".md"):
                 stem += ".md"  # normalize globs *.md; a miss here is silent content loss
-            (raw_dir / f"{i:04d}-{stem}").write_text(
-                f"<!-- source: {mu} -->\n\n{body}\n", encoding="utf-8"
-            )
+            raw_io.write_page(raw_dir, f"{i:04d}-{stem}", f"<!-- source: {mu} -->\n\n{body}\n")
             saved += 1
             http.polite_sleep()
 
@@ -151,9 +155,7 @@ class LlmsTxtPattern:
 
     def normalize(self, acq: AcquireResult, workdir: Path) -> Path:
         # The numeric filename prefix preserves llms.txt order under sort().
-        parts = [
-            _clean_page(p.read_text(encoding="utf-8")) for p in sorted(acq.raw_dir.glob("*.md"))
-        ]
+        parts = [_clean_page(raw_io.read_page(p)) for p in raw_io.pages(acq.raw_dir, "*.md")]
         out = workdir / f"{acq.slug}.md"
         out.write_text("\n\n---\n\n".join(parts), encoding="utf-8")
         log.info("llms_txt.normalize", slug=acq.slug, out=str(out), pages=len(parts))

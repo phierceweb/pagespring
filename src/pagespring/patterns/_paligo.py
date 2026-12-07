@@ -4,6 +4,7 @@ tells identify it; the anchor-level search corpus ``js/fuzzydata.js`` dedupes to
 from __future__ import annotations
 
 import re
+import unicodedata
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -12,8 +13,9 @@ from bs4.element import Tag
 from pw_foundation.exceptions import InvalidInputError
 from pw_foundation.log import get_logger
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
+from pagespring.liveness import CrawlProgress
 from pagespring.patterns._site import (
     absolutize_refs,
     flatten_responsive_images,
@@ -72,21 +74,39 @@ def _pages(fuzzy_js: str) -> list[str]:
     return out
 
 
+def _wants_colon(text: str) -> bool:
+    """A label gains a colon when it holds no ASCII or full-width colon and its last code point is
+    a letter, digit or closing bracket."""
+    if ":" in text or "\uff1a" in text:
+        return False
+    return text[-1].isalnum() or unicodedata.category(text[-1]) == "Pe"
+
+
 def _label_admonitions(soup: BeautifulSoup, node: Tag) -> None:
     """A note, tip, caution, warning or important box titles itself with a ``class="title"``
-    heading that outranks its section's subheadings; it becomes a bold text label, ids kept."""
+    heading that outranks its section's subheadings; it becomes a bold text label, ids, lang and dir kept."""
     for box in node.select(_ADMONITION_CSS):
         title = box.find(_HEADING_RE, class_="title", recursive=False)
         if not isinstance(title, Tag):
             continue
         text = " ".join(title.get_text().split())
+        anchors = [
+            soup.new_tag("a", attrs={"id": str(t["id"])})
+            for t in title.find_all(id=True)
+            if t["id"]
+        ]
+        if not text:
+            if title.get("id"):
+                anchors.insert(0, soup.new_tag("a", attrs={"id": str(title["id"])}))
+            title.replace_with(*anchors)
+            continue
         para = soup.new_tag("p")
-        if title.get("id"):
-            para["id"] = title["id"]
-        for target in title.find_all(id=True):
-            para.append(soup.new_tag("a", attrs={"id": str(target["id"])}))
+        para.attrs = {
+            k: v for k, v in title.attrs.items() if k in ("lang", "dir") or (k == "id" and v)
+        }
+        para.extend(anchors)
         strong = soup.new_tag("strong")
-        strong.string = text if text.endswith(":") else f"{text}:"
+        strong.string = f"{text}:" if _wants_colon(text) else text
         para.append(strong)
         title.replace_with(para)
 
@@ -143,16 +163,19 @@ def acquire(url: str, workdir: Path, *, slug: str, title: str | None) -> Acquire
     pages = _pages(fuzzy)
     if not pages:
         raise InvalidInputError(f"{index_url} lists no pages — not a Paligo search index?")
-    truncated = len(pages) > _MAX_PAGES
+    cap = http.page_cap(_MAX_PAGES)
+    truncated = len(pages) > cap
     if truncated:
-        log.warning("paligo.capped", found=len(pages), cap=_MAX_PAGES)
-        pages = pages[:_MAX_PAGES]
+        log.warning("paligo.capped", found=len(pages), cap=cap)
+        pages = pages[:cap]
 
     raw_dir = workdir / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
     saved = 0
     lost = 0
+    progress = CrawlProgress("paligo")
     for i, name in enumerate(pages):
+        progress.report(staged=saved, lost=lost)
         page_url = f"{base}/{name}"
         try:
             final, body = http.fetch_text(page_url)
@@ -168,8 +191,10 @@ def acquire(url: str, workdir: Path, *, slug: str, title: str | None) -> Acquire
             http.polite_sleep()
             continue
         stem = urlparse(page_url).path.rsplit("/", 1)[-1].removesuffix(".html")
-        (raw_dir / f"{i:04d}-{stem}.html").write_text(
-            f"<!-- source: {page_url} -->\n<section>\n{fragment}\n</section>\n", encoding="utf-8"
+        raw_io.write_page(
+            raw_dir,
+            f"{i:04d}-{stem}.html",
+            f"<!-- source: {page_url} -->\n<section>\n{fragment}\n</section>\n",
         )
         saved += 1
         http.polite_sleep()

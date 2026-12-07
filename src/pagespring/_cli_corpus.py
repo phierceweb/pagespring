@@ -1,4 +1,4 @@
-"""CLI commands over the whole of incoming/: audit, refresh, status.
+"""CLI commands over the whole of incoming/: audit, refresh, status, compact-raw.
 
 Registered on the app in ``cli.py``.
 """
@@ -13,6 +13,7 @@ from pw_foundation.exceptions import InvalidInputError
 from pagespring import manifest
 from pagespring._cli_ingest import human_size
 from pagespring.audit import audit_all, audit_slug
+from pagespring.compact import compact_slug
 from pagespring.config import cfg
 from pagespring.refresh import RefreshOutcome, refresh_all, refresh_slugs
 
@@ -135,7 +136,8 @@ def _refresh_summary(outcomes: list[RefreshOutcome]) -> str:
 
 def status() -> None:
     """One row per incoming/<slug>/, read from its manifest.json: deliverable,
-    pattern, pages, size, kept raw/, ingest date, and source host. A dir without a
+    pattern (with its recorded route, as docs_probe/<route>), pages, size, kept raw/,
+    ingest date, and source host. A dir without a
     readable manifest falls back to its file's own facts."""
     incoming = Path(cfg.INCOMING_DIR)
     slugs = sorted(p for p in incoming.glob("*") if p.is_dir()) if incoming.is_dir() else []
@@ -167,10 +169,11 @@ def _status_cells(slug_dir: Path) -> tuple[str, str, str, str, str, str, str, st
         pages = str(m["pages"]) if m["pages"] is not None else "-"
         host = urlsplit(m["source_url"]).netloc or "-"
         raw = "raw" if m.get("kept_raw") else ""  # replays offline via renormalize
+        route = m.get("route")
         return (
             slug_dir.name,
             str(m["deliverable"]),
-            str(m["pattern"]),
+            f"{m['pattern']}/{route}" if route else str(m["pattern"]),
             pages,
             human_size(size),
             raw,
@@ -185,3 +188,31 @@ def _status_cells(slug_dir: Path) -> tuple[str, str, str, str, str, str, str, st
     f = files[0]
     when = date.fromtimestamp(f.stat().st_mtime).isoformat()
     return (slug_dir.name, f.name, "-", "-", human_size(f.stat().st_size), "", when, "-")
+
+
+def compact_raw(
+    slugs: list[str] = typer.Argument(None, help="Slugs under incoming/ (omit when using --all)."),
+    all_slugs: bool = typer.Option(False, "--all", help="Compact every incoming/<slug>/raw/."),
+) -> None:
+    """Gzip the plain page text in kept raw/ directories, in place. The deliverable, its sha and
+    the manifest are untouched; renormalize reads either form. Rerun to finish an interrupted run."""
+    if all_slugs:
+        incoming = Path(cfg.INCOMING_DIR)
+        targets = (
+            sorted(p.name for p in incoming.iterdir() if p.is_dir()) if incoming.is_dir() else []
+        )
+    elif slugs:
+        targets = list(slugs)
+    else:
+        typer.echo("Give one or more slugs, or --all.", err=True)
+        raise typer.Exit(2)
+    for slug in targets:
+        try:
+            r = compact_slug(slug)
+        except InvalidInputError as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(2) from None
+        if r["status"] == "skipped":
+            typer.echo(f"{slug}: skipped — {r['detail']}")
+        else:
+            typer.echo(f"{slug}: {r['files']} files compressed, {human_size(r['saved'])} saved")

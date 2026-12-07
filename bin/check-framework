@@ -78,7 +78,26 @@ BANNED_CALLS = [
 EXEMPT: dict[tuple[str, str], str] = {
     ("print", "cli.py"): "the CLI entry point is where user-facing output belongs",
     ("html-parse", "patterns/_soup.py"): "parse_html, which every other parse goes through",
+    ("raw-page-io", "raw_io.py"): "the reader and writer every other page in raw/ goes through",
+    ("raw-page-io", "patterns/api_spec.py"): "an API spec in raw/ stays plain",
+    ("raw-page-io", "patterns/docs_probe.py"): "checks raw/ for an API spec, which stays plain",
+    ("raw-page-io", "patterns/pdf_url.py"): "a PDF in raw/ stays plain",
 }
+
+_RAW_PAGE_IO = ("write_text", "read_text", "glob")
+
+
+def _raw_page_io(node: ast.AST) -> bool:
+    """A ``.write_text``, ``.read_text`` or ``.glob`` on an expression naming ``raw_dir``."""
+    if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+        return False
+    if node.func.attr not in _RAW_PAGE_IO:
+        return False
+    return any(
+        (isinstance(n, ast.Name) and n.id == "raw_dir")
+        or (isinstance(n, ast.Attribute) and n.attr == "raw_dir")
+        for n in ast.walk(node.func.value)
+    )
 
 
 def code_only(text: str) -> dict[int, str]:
@@ -123,6 +142,7 @@ def check(path: Path) -> list[str]:
     """Every framework rule this file breaks, each naming its replacement."""
     text = path.read_text(encoding="utf-8")
     rel = path.relative_to(ROOT) if ROOT in path.parents else path
+    key = str(path.relative_to(SRC)) if SRC in path.parents else path.name
     found: list[str] = []
 
     for node in ast.walk(ast.parse(text)):
@@ -143,6 +163,12 @@ def check(path: Path) -> list[str]:
                 use, why = BANNED_RAISES[raised]
                 found.append(f"{rel}:{node.lineno}: raises {raised} — use {use} ({why})")
 
+        if _raw_page_io(node) and ("raw-page-io", key) not in EXEMPT:
+            found.append(
+                f"{rel}:{node.lineno}: page text in raw/ through .{node.func.attr} — use "
+                "pagespring.raw_io (pages are gzipped; a plain read misses them)"
+            )
+
         if _writes_json_unsafely(node):
             found.append(
                 f"{rel}:{node.lineno}: writes JSON with write_text — use "
@@ -151,7 +177,6 @@ def check(path: Path) -> list[str]:
             )
 
     for rule, pattern, use, why in BANNED_CALLS:
-        key = str(path.relative_to(SRC)) if SRC in path.parents else path.name
         if (rule, key) in EXEMPT:
             continue
         for line_no, line in code_only(text).items():

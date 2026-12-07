@@ -1,6 +1,6 @@
 """_sphinx — BFS crawl + content-root extraction with synthetic pages (no network)."""
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.patterns import _sphinx
 
 _INDEX = """<html><body>
@@ -54,12 +54,13 @@ def test_acquire_crawls_prefix_and_extracts_main(tmp_path, monkeypatch):
     assert acq.kind == "html"
     assert acq.pages == 3  # index + usage + research; genindex/search/_static/outside skipped
 
-    files = sorted(acq.raw_dir.glob("*.html"))
+    files = raw_io.pages(acq.raw_dir, "*.html")
+    assert all(p.suffix == ".gz" for p in files)
     assert len(files) == 3
-    index = files[0].read_text(encoding="utf-8")
+    index = raw_io.read_page(files[0])
     assert "<h1>Welcome</h1>" in index
     assert "headerlink" not in index  # ¶ anchors stripped
-    usage = files[1].read_text(encoding="utf-8")
+    usage = raw_io.read_page(files[1])
     assert "<h1>Usage</h1>" in usage
     # Relative image absolutized against the page URL.
     assert 'src="https://docs.ex.org/en/_images/shot.png"' in usage
@@ -71,7 +72,7 @@ def test_skip_matching_is_precise_not_substring(tmp_path, monkeypatch):
     acq = _sphinx.acquire("https://docs.ex.org/en/stable/", tmp_path, slug="ex", title=None)
     # research.html crawled ("search" is only a substring); genindex/search still skipped.
     assert acq.pages == 3
-    saved = [f.read_text(encoding="utf-8") for f in acq.raw_dir.glob("*.html")]
+    saved = [raw_io.read_page(f) for f in raw_io.pages(acq.raw_dir, "*.html")]
     assert any("<h1>Research</h1>" in text for text in saved)
 
 
@@ -92,7 +93,7 @@ def test_fetch_error_counts_as_lost(tmp_path, monkeypatch):
     acq = _sphinx.acquire("https://docs.ex.org/en/stable/", tmp_path, slug="ex", title=None)
     assert acq.lost == 1  # broken.html
     assert acq.pages == 3
-    assert not any("broken" in f.name for f in acq.raw_dir.glob("*.html"))
+    assert not any("broken" in raw_io.logical_name(f) for f in raw_io.pages(acq.raw_dir, "*.html"))
 
 
 def test_page_without_content_root_counts_as_lost(tmp_path, monkeypatch):
@@ -112,7 +113,9 @@ def test_page_without_content_root_counts_as_lost(tmp_path, monkeypatch):
     acq = _sphinx.acquire("https://docs.ex.org/en/stable/", tmp_path, slug="ex", title=None)
     assert acq.lost == 1  # research.html; every other page fetches and extracts
     assert acq.pages == 3
-    assert not any("research" in f.name for f in acq.raw_dir.glob("*.html"))
+    assert not any(
+        "research" in raw_io.logical_name(f) for f in raw_io.pages(acq.raw_dir, "*.html")
+    )
 
 
 def test_file_suffixed_start_url_crawls_its_directory(tmp_path, monkeypatch):
@@ -136,8 +139,8 @@ def test_bare_host_start_url_crawls_site_root(tmp_path, monkeypatch):
     monkeypatch.setattr(http, "polite_sleep", lambda *a, **k: None)
     acq = _sphinx.acquire("https://docs.ex.org", tmp_path, slug="ex", title=None)
     assert acq.pages == 1
-    (saved,) = acq.raw_dir.glob("*.html")
-    assert "source: https://docs.ex.org/" in saved.read_text(encoding="utf-8")
+    (saved,) = raw_io.pages(acq.raw_dir, "*.html")
+    assert "source: https://docs.ex.org/" in raw_io.read_page(saved)
 
 
 def test_dotted_version_dir_start_url_stays_in_dir(tmp_path, monkeypatch):
@@ -163,8 +166,8 @@ def test_dotted_version_dir_start_url_stays_in_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(http, "polite_sleep", lambda *a, **k: None)
     acq = _sphinx.acquire("https://docs.ex.org/3.11", tmp_path, slug="ex", title=None)
     assert acq.pages == 2  # confined to /3.11/ — a dotted version dir is not a file suffix
-    for f in sorted(acq.raw_dir.glob("*.html")):
-        first_line = f.read_text(encoding="utf-8").splitlines()[0]
+    for f in raw_io.pages(acq.raw_dir, "*.html"):
+        first_line = raw_io.read_page(f).splitlines()[0]
         assert first_line.startswith("<!-- source: https://docs.ex.org/3.11/")
 
 
@@ -207,7 +210,7 @@ def test_a_page_reachable_twice_is_staged_once(tmp_path, monkeypatch):
     monkeypatch.setattr(http, "polite_sleep", lambda *a, **k: None)
     acq = _sphinx.acquire("https://docs.ex.org/en/stable/", tmp_path, slug="ex", title=None)
 
-    merged = "".join(p.read_text(encoding="utf-8") for p in sorted(acq.raw_dir.glob("*.html")))
+    merged = "".join(raw_io.read_page(p) for p in raw_io.pages(acq.raw_dir, "*.html"))
     assert merged.count("Index body.") == 1, "entry page staged twice under a second URL"
     assert merged.count("Usage body.") == 1
     assert acq.pages == 2, "pages counted the duplicate"
@@ -247,8 +250,8 @@ def _crawl(tmp_path, monkeypatch, site):
     monkeypatch.setattr(http, "polite_sleep", lambda *a, **k: None)
     acq = _sphinx.acquire(_ROOT, tmp_path, slug="ex", title=None)
     order = []
-    for f in sorted(acq.raw_dir.glob("*.html")):
-        first = f.read_text(encoding="utf-8").splitlines()[0]
+    for f in raw_io.pages(acq.raw_dir, "*.html"):
+        first = raw_io.read_page(f).splitlines()[0]
         order.append(first.removeprefix(f"<!-- source: {_ROOT}").removesuffix(" -->"))
     return acq, order
 

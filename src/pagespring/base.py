@@ -40,6 +40,8 @@ class AcquireResult:
     # Cache validators from single-fetch acquires — refresh probes with them.
     etag: str | None = None
     last_modified: str | None = None
+    # The strategy or hand-off a dispatching pattern (docs_probe) took; None for the others.
+    route: str | None = None
 
 
 @runtime_checkable
@@ -48,6 +50,10 @@ class Pattern(Protocol):
     every source-specific rule (crawl scope, chrome, TOC walking, image schemes) lives here."""
 
     name: str
+    # One fetch, not a crawl: refresh may probe its stored validators, and a 1-page result is whole.
+    single_fetch: bool
+    # False on every pattern; nothing reads it.
+    opt_in: bool
 
     def match(self, url: str) -> bool:
         """Cheap check (host/path) for whether this pattern handles ``url``."""

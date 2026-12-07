@@ -6,7 +6,7 @@ import urllib.parse
 
 import pytest
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.patterns import _gitbook, _md_code
 from pagespring.patterns.gitbook import GitBookPattern
 
@@ -118,6 +118,7 @@ def test_acquire_resolves_images_strips_footer_absolutizes(tmp_path, monkeypatch
     assert acq.kind == "markdown"
     assert acq.slug == "x"
     assert acq.pages == 2
+    assert [f.suffix for f in raw_io.pages(acq.raw_dir, "*.md")] == [".gz", ".gz"]
 
     text = p.normalize(acq, tmp_path).read_text(encoding="utf-8")
     # /files/<id> resolved to the real downloadable URL pulled from the HTML proxy.

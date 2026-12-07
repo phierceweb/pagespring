@@ -5,7 +5,7 @@ import json
 import pytest
 from pw_foundation.exceptions import InvalidInputError
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.patterns import _wordpress
 
 _POST_URL = "https://www.vendor.example/blog/how-to-set-up/"
@@ -64,7 +64,9 @@ def test_rest_link_absent_returns_none():
 def test_acquires_rendered_content(tmp_path, fetched):
     acq = _wordpress.acquire(_POST_URL, tmp_path, slug="fallback", title=None)
 
-    body = (tmp_path / "raw" / "0000.html").read_text(encoding="utf-8")
+    page = raw_io.find(tmp_path / "raw", "0000.html")
+    assert page.name == "0000.html.gz"
+    body = raw_io.read_page(page)
     assert "Why set it up?" in body
     assert "precise instrument" in body
     assert acq.pages == 1
@@ -87,7 +89,7 @@ def test_toc_nav_block_is_dropped(tmp_path, fetched):
     """Rank Math's TOC is on-page navigation, not manual content."""
     _wordpress.acquire(_POST_URL, tmp_path, slug="fallback", title=None)
 
-    body = (tmp_path / "raw" / "0000.html").read_text(encoding="utf-8")
+    body = raw_io.read_page(raw_io.find(tmp_path / "raw", "0000.html"))
     assert "rank-math-toc" not in body
     assert "Jump to a section" not in body
 
@@ -95,7 +97,7 @@ def test_toc_nav_block_is_dropped(tmp_path, fetched):
 def test_scripts_are_stripped_and_refs_absolutized(tmp_path, fetched):
     _wordpress.acquire(_POST_URL, tmp_path, slug="fallback", title=None)
 
-    body = (tmp_path / "raw" / "0000.html").read_text(encoding="utf-8")
+    body = raw_io.read_page(raw_io.find(tmp_path / "raw", "0000.html"))
     assert "track()" not in body
     assert "https://www.vendor.example/blog/gear/" in body
     assert "https://cdn.vendor.example/head.jpg" in body
@@ -104,7 +106,7 @@ def test_scripts_are_stripped_and_refs_absolutized(tmp_path, fetched):
 def test_empty_paragraph_runs_are_collapsed(tmp_path, fetched):
     _wordpress.acquire(_POST_URL, tmp_path, slug="fallback", title=None)
 
-    body = (tmp_path / "raw" / "0000.html").read_text(encoding="utf-8")
+    body = raw_io.read_page(raw_io.find(tmp_path / "raw", "0000.html"))
     assert "<p></p>" not in body
 
 
@@ -178,7 +180,7 @@ def test_paragraph_wrapped_embeds_survive_the_empty_collapse(tmp_path, monkeypat
 
     _wordpress.acquire(_POST_URL, tmp_path, slug="fallback", title=None)
 
-    body = (tmp_path / "raw" / "0000.html").read_text(encoding="utf-8")
+    body = raw_io.read_page(raw_io.find(tmp_path / "raw", "0000.html"))
     assert "player.example/1" in body
     assert "<p></p>" not in body
 

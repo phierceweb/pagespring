@@ -230,6 +230,8 @@ def test_consecutive_ingests_are_paced(monkeypatch, paces):
 
 class _Pattern:
     name = "fake"
+    single_fetch = False
+    opt_in = False
 
     def match(self, url):
         return True

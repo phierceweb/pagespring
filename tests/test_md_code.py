@@ -28,9 +28,26 @@ def test_code_spans_are_the_reference_scans():
         assert _md_code._code_spans(doc) == want, repr(doc)
 
 
-def test_outside_code_returns_the_text_an_identity_rewrite_is_given():
-    for doc in _generated(73, 3000):
+# No three- or four-backtick atom: those open fences, which keep a doc's spans from reaching ``flush``.
+_SPAN_ATOMS = ["`", "`", "``", "\\", " ", "a", "a", " ", "\n", "\n\n"]
+
+
+def test_outside_code_returns_the_markdown_unchanged_under_an_identity_rewrite(monkeypatch):
+    rng = random.Random(73)
+    real = _md_code._code_spans
+    reached: list[int] = []
+
+    def counted(text):
+        spans = real(text)
+        reached.append(len(spans))
+        return spans
+
+    monkeypatch.setattr(_md_code, "_code_spans", counted)
+    for _ in range(3000):
+        doc = "".join(rng.choice(_SPAN_ATOMS) for _ in range(rng.randint(0, 24)))
         assert _md_code.outside_code(doc, lambda text: text) == doc, repr(doc)
+    assert sum(n >= 1 for n in reached) >= 900
+    assert sum(n >= 2 for n in reached) >= 150
 
 
 @pytest.mark.parametrize(
@@ -103,3 +120,21 @@ def test_the_span_scan_reads_backtick_runs_without_stalling(md):
     start = time.perf_counter()
     _md_code.prose_outside_code(md)
     assert time.perf_counter() - start < 1
+
+
+@pytest.mark.parametrize(
+    "md",
+    ["a \x000\x00 b `c` Z", "\x000\x00", "`x` \x001\x00 \x00", "a\x00`b`\x00c", "\x00\x00`q`0\x00"],
+)
+def test_a_source_nul_survives_an_identity_rewrite(md):
+    assert _md_code.outside_code(md, lambda text: text) == md
+
+
+_NUL_ATOMS = [*_SPAN_ATOMS, "\x00", "\x00", "0", "1", "\x000\x00"]
+
+
+def test_generated_docs_holding_nuls_survive_an_identity_rewrite():
+    rng = random.Random(87)
+    for _ in range(10_000):
+        doc = "".join(rng.choice(_NUL_ATOMS) for _ in range(rng.randint(0, 24)))
+        assert _md_code.outside_code(doc, lambda text: text) == doc, repr(doc)

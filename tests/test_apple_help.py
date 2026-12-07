@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from pw_foundation.exceptions import InvalidInputError
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
 from pagespring.patterns.apple_help import CRAWL_FAILURES, AppleHelpPattern, _parse_apple_url
 
@@ -69,8 +69,8 @@ def test_a_seed_naming_no_platform_crawls_the_platform_it_redirects_to(
     acq = AppleHelpPattern().acquire(f"{host}{seed}", tmp_path)
 
     assert fetched[0] == f"{host}{first_fetch}"
-    names = sorted(p.name for p in acq.raw_dir.glob("*.html"))
-    assert names == ["set-up-iph3a1b2c3d4.html", "welcome.html"]
+    names = sorted(p.name for p in raw_io.pages(acq.raw_dir, "*.html"))
+    assert names == ["set-up-iph3a1b2c3d4.html.gz", "welcome.html.gz"]
 
 
 def test_acquire_crawls_and_saves(tmp_path, monkeypatch):
@@ -93,9 +93,9 @@ def test_acquire_crawls_and_saves(tmp_path, monkeypatch):
     assert acq.slug == "numbers"
     assert acq.kind == "html"
     assert acq.pages == 2  # welcome + the one linked topic
-    names = sorted(p.name for p in acq.raw_dir.glob("*.html"))
-    assert "welcome.html" in names
-    assert "whats-new-xyz.html" in names
+    names = sorted(p.name for p in raw_io.pages(acq.raw_dir, "*.html"))
+    assert "welcome.html.gz" in names
+    assert "whats-new-xyz.html.gz" in names
 
 
 class _LogSpy:
@@ -221,7 +221,7 @@ def test_same_topic_under_short_and_long_url_is_fetched_once(tmp_path, monkeypat
     assert len(topic_hits) == 1, f"topic fetched {len(topic_hits)}x: {topic_hits}"
     assert acq.pages == 2  # welcome + the one topic
     # The descriptive filename is preserved — _apple_merge matches TOC anchors on it.
-    assert "aaf-files-lgcp6f2262ba.html" in [p.name for p in acq.raw_dir.glob("*.html")]
+    assert "aaf-files-lgcp6f2262ba.html.gz" in [p.name for p in raw_io.pages(acq.raw_dir, "*.html")]
 
 
 def test_crawl_follows_version_less_topic_links(tmp_path, monkeypatch):
@@ -270,8 +270,8 @@ def test_an_ipados_guide_crawls_its_own_platform(tmp_path, monkeypatch):
         "https://support.apple.com/guide/logicpro-ipad/welcome/ipados", tmp_path
     )
 
-    names = sorted(p.name for p in acq.raw_dir.glob("*.html"))
-    assert names == ["adaptive-limiter-lpip6fcabd78.html", "welcome.html"]
+    names = sorted(p.name for p in raw_io.pages(acq.raw_dir, "*.html"))
+    assert names == ["adaptive-limiter-lpip6fcabd78.html.gz", "welcome.html.gz"]
 
 
 def test_a_topic_seeded_crawl_fetches_the_welcome_page_first(tmp_path, monkeypatch):
@@ -291,8 +291,8 @@ def test_a_topic_seeded_crawl_fetches_the_welcome_page_first(tmp_path, monkeypat
     acq = AppleHelpPattern().acquire(seed, tmp_path)
 
     assert fetched == ["https://support.apple.com/guide/numbers/welcome/mac", seed]
-    names = sorted(p.name for p in acq.raw_dir.glob("*.html"))
-    assert names == ["intro-tables-num456.html", "welcome.html"]
+    names = sorted(p.name for p in raw_io.pages(acq.raw_dir, "*.html"))
+    assert names == ["intro-tables-num456.html.gz", "welcome.html.gz"]
 
 
 def test_a_topic_whose_fetch_raises_counts_as_lost(tmp_path, monkeypatch):
@@ -320,9 +320,11 @@ def test_a_topic_whose_fetch_raises_counts_as_lost(tmp_path, monkeypatch):
 
     assert acq.lost == 1
     assert acq.pages == 2  # welcome + the topic that did stage
-    names = [p.name for p in acq.raw_dir.glob("*.html")]
-    assert "topic-ok.html" in names
-    assert "topic-dead.html" not in names
+    names = [p.name for p in raw_io.pages(acq.raw_dir, "*.html")]
+    assert "topic-ok.html.gz" in names
+    assert "topic-dead.html" not in [
+        raw_io.logical_name(p) for p in raw_io.pages(acq.raw_dir, "*.html")
+    ]
 
 
 def test_stalled_crawl_stops_and_reports_truncated(tmp_path, monkeypatch):
@@ -455,7 +457,9 @@ def test_a_topic_token_with_an_underscore_is_crawled(tmp_path, monkeypatch):
         "https://support.apple.com/guide/logicpro-ipad/welcome/ipados", tmp_path
     )
 
-    assert "beat-breaker-tips-lpip_bbtips01.html" in [p.name for p in acq.raw_dir.glob("*.html")]
+    assert "beat-breaker-tips-lpip_bbtips01.html.gz" in [
+        p.name for p in raw_io.pages(acq.raw_dir, "*.html")
+    ]
 
 
 def test_a_locale_seed_keeps_its_locale_and_saves_welcome(tmp_path, monkeypatch):
@@ -482,8 +486,8 @@ def test_a_locale_seed_keeps_its_locale_and_saves_welcome(tmp_path, monkeypatch)
         seed,
         "https://support.apple.com/en-gb/guide/numbers/whats-new-num123/mac",
     ]
-    names = sorted(p.name for p in acq.raw_dir.glob("*.html"))
-    assert names == ["intro-tables-num456.html", "welcome.html", "whats-new-num123.html"]
+    names = sorted(p.name for p in raw_io.pages(acq.raw_dir, "*.html"))
+    assert names == ["intro-tables-num456.html.gz", "welcome.html.gz", "whats-new-num123.html.gz"]
 
 
 def test_a_versioned_topic_seed_fetches_that_releases_welcome_page(tmp_path, monkeypatch):

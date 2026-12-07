@@ -127,8 +127,11 @@ def run_ingest(
             # Record the validators served: a source that re-stamped identical bytes would never
             # match the old ones. A record older than the validator fields keeps its shape.
             fresh = (acq.etag, acq.last_modified)
+            stale = manifest.stamp_normalized(prior, acq.route)
             if "etag" in prior and (prior.get("etag"), prior.get("last_modified")) != fresh:
                 prior["etag"], prior["last_modified"] = acq.etag, acq.last_modified
+                stale = True
+            if stale:
                 manifest.write_manifest(incoming_dir, prior)
             return {
                 "pattern": pattern.name,
@@ -156,7 +159,7 @@ def run_ingest(
             slug_override=slug_override,
             pages=acq.pages,
             truncated=acq.truncated,
-            single_fetch=getattr(pattern, "single_fetch", False),
+            single_fetch=pattern.single_fetch,
             protected=acq.slug in protected_slugs,
         )
         incoming_dir.mkdir(parents=True, exist_ok=True)
@@ -186,6 +189,7 @@ def run_ingest(
             lost=acq.lost,
             spreads_split=acq.spreads_split,
             localized_sha256=None,
+            route=acq.route,
         )
         # Otherwise before the copy, so a kill still leaves provenance — content with
         # no manifest reads as a foreign manual on the next ingest.

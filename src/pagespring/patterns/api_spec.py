@@ -108,6 +108,7 @@ class ApiSpecPattern:
     # One spec file, and `pages` counts operations rather than crawl pages — so a
     # one-operation spec is complete, not a collapsed crawl.
     single_fetch = True
+    opt_in = False
 
     def match(self, url: str) -> bool:
         seg = _last_segment(url)

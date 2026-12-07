@@ -454,3 +454,62 @@ class TestNonAsciiUrls:
         with pytest.raises(InvalidInputError, match="browser"):
             http.fetch_text(URL)
         assert len(seam.calls) == 1
+
+
+class TestCrawlDelay:
+    @pytest.fixture
+    def slept(self, monkeypatch):
+        out: list[float] = []
+        monkeypatch.setattr(time, "sleep", out.append)
+        return out
+
+    def test_default_is_a_quarter_second(self, slept):
+        http.polite_sleep()
+        assert slept == [0.25]
+
+    @pytest.mark.parametrize(("value", "want"), [("1.5", 1.5), ("0", 0.0), ("0.05", 0.05)])
+    def test_env_raises_or_lowers_it(self, slept, monkeypatch, value, want):
+        monkeypatch.setenv("PAGESPRING_CRAWL_DELAY_S", value)
+        http.polite_sleep()
+        assert slept == [want]
+
+    @pytest.mark.parametrize("value", ["fast", "", "-1", "inf", "nan"])
+    def test_unusable_value_falls_back_to_the_default(self, slept, monkeypatch, value):
+        monkeypatch.setenv("PAGESPRING_CRAWL_DELAY_S", value)
+        http.polite_sleep()
+        assert slept == [0.25]
+
+    @pytest.mark.parametrize(
+        ("env", "pace", "want"), [(None, 3.0, 3.0), ("5", 3.0, 5.0), ("0", 0.1, 0.1)]
+    )
+    def test_an_explicit_pace_sleeps_the_larger(self, slept, monkeypatch, env, pace, want):
+        if env is not None:
+            monkeypatch.setenv("PAGESPRING_CRAWL_DELAY_S", env)
+        http.polite_sleep(pace)
+        assert slept == [want]
+
+
+class TestPageCap:
+    @pytest.mark.parametrize(
+        ("env", "want"),
+        [
+            (None, 2000),
+            ("0", 2000),
+            ("-3", 2000),
+            ("five", 2000),
+            ("", 2000),
+            ("2.5", 2000),
+            ("5", 5),
+            ("2000", 2000),
+            ("9999", 2000),
+        ],
+    )
+    def test_the_lower_of_the_default_and_a_positive_setting(self, monkeypatch, env, want):
+        if env is not None:
+            monkeypatch.setenv("PAGESPRING_MAX_PAGES", env)
+        assert http.page_cap(2000) == want
+
+    def test_read_at_call_time(self, monkeypatch):
+        assert http.page_cap(100) == 100
+        monkeypatch.setenv("PAGESPRING_MAX_PAGES", "7")
+        assert http.page_cap(100) == 7

@@ -16,8 +16,9 @@ from pw_foundation.log import get_logger
 from pw_foundation.utils.hashing import content_hash
 from pw_foundation.utils.slugify import slugify
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
+from pagespring.liveness import CrawlProgress
 from pagespring.patterns._site import (
     absolutize_refs,
     flatten_responsive_images,
@@ -167,10 +168,11 @@ def acquire(url: str, workdir: Path, *, slug: str, title: str | None) -> Acquire
     seed = _parse(api, name)
     seed_title = str(seed.get("title") or name.replace("_", " "))
     linked = _linked_titles(seed, namespaces, seed_title)
-    truncated = len(linked) >= _MAX_PAGES
+    cap = http.page_cap(_MAX_PAGES)
+    truncated = len(linked) >= cap
     if truncated:
-        log.warning("mediawiki.capped", found=len(linked) + 1, cap=_MAX_PAGES)
-        linked = linked[: _MAX_PAGES - 1]
+        log.warning("mediawiki.capped", found=len(linked) + 1, cap=cap)
+        linked = linked[: cap - 1]
 
     raw_dir = workdir / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
@@ -178,7 +180,9 @@ def acquire(url: str, workdir: Path, *, slug: str, title: str | None) -> Acquire
     staged_hashes: set[str] = set()
     saved = 0
     lost = 0
+    progress = CrawlProgress("mediawiki")
     for i, want in enumerate([seed_title, *linked]):
+        progress.report(staged=saved, lost=lost)
         parsed = seed
         if i:
             http.polite_sleep()
@@ -203,10 +207,11 @@ def acquire(url: str, workdir: Path, *, slug: str, title: str | None) -> Acquire
             continue
         staged_hashes.add(digest)
         stem = slugify(resolved)[:_STEM_CHARS] or "page"
-        (raw_dir / f"{saved:04d}-{stem}.html").write_text(
+        raw_io.write_page(
+            raw_dir,
+            f"{saved:04d}-{stem}.html",
             f"<!-- source: {page_url} -->\n<section>\n<h1>{html.escape(resolved)}</h1>\n"
             f"{fragment}\n</section>\n",
-            encoding="utf-8",
         )
         saved += 1
 

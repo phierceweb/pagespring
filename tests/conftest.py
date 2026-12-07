@@ -11,9 +11,9 @@ import pytest
 import structlog
 from pw_core.fetch import Body
 
-from pagespring import _image_cache, _staging, http, images, manifest, orchestrate
+from pagespring import _image_cache, _staging, http, images, manifest, orchestrate, raw_io
 from pagespring.config import cfg
-from pagespring.patterns import apple_help, openstax
+from pagespring.patterns import _raw_ledger, apple_help, openstax
 
 # Read before `_sandbox_incoming_dir` rewrites it: a corpus configured elsewhere
 # (PAGESPRING_ENV_FILE / INCOMING_DIR) is as unrecoverable as the repo one.
@@ -74,6 +74,13 @@ def _uncached_loggers():
         yield
 
 
+@pytest.fixture(autouse=True)
+def _default_crawl_settings(monkeypatch):
+    """A developer's ``.env`` cap or delay must not change what a crawl test stages or waits."""
+    monkeypatch.delenv("PAGESPRING_MAX_PAGES", raising=False)
+    monkeypatch.delenv("PAGESPRING_CRAWL_DELAY_S", raising=False)
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _sandbox_incoming_dir(tmp_path_factory):
     """Point ``INCOMING_DIR`` away from the corpus for every test; per-file fixtures still narrow it
@@ -109,6 +116,8 @@ def _refuse_to_touch_the_corpus():
             (_image_cache, "atomic_write_bytes"),
             (apple_help, "atomic_write_json"),
             (openstax, "atomic_write_json"),
+            (raw_io, "atomic_write_bytes"),
+            (_raw_ledger, "atomic_write_json"),
             (core_images, "atomic_write_text"),
             (core_images, "atomic_write_bytes"),
         ):

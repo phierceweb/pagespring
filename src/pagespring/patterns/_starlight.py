@@ -179,7 +179,7 @@ def _heading(main: Tag) -> list[Tag]:
     return [h1]
 
 
-def _extract(html: str, page_url: str) -> str | None:
+def extract(html: str, page_url: str) -> str | None:
     """The title and markdown body as one cleaned fragment, None without a body; everything else in
     ``<main>`` (banners, footers, sponsor blocks a site adds) is frame."""
     soup = parse_html(html)
@@ -229,20 +229,23 @@ def acquire(base_url: str, workdir: Path, *, slug: str, title: str | None) -> Ac
 
     pages = _reading_order([u for u in candidates if _sitemap.under(u, scope)], sidebar, adopters)
     truncated = child_failed
-    if len(pages) > _MAX_PAGES:
-        log.warning("starlight.capped", found=len(pages), cap=_MAX_PAGES)
-        pages = pages[:_MAX_PAGES]
+    cap = http.page_cap(_MAX_PAGES)
+    if len(pages) > cap:
+        log.warning("starlight.capped", found=len(pages), cap=cap)
+        pages = pages[:cap]
         truncated = True
 
+    raw = workdir / "raw"
     crawl = _sitemap.crawl(
         pages,
-        workdir / "raw",
-        extract=_extract,
+        raw,
+        extract=extract,
         in_scope=lambda u: _sitemap.under(u, scope) and _in_locale(u, own, roots),
         belongs=is_starlight,
         event="starlight",
     )
-    if crawl.saved == 0:
+    staged = AcquireResult(raw_dir=raw, kind="html", slug="")
+    if not _sitemap.staged_fragments(staged, {"starlight": extract}):
         raise InvalidInputError(
             f"{entry_url} is a Starlight site but no page under {scope} has a "
             f"{_BODY_CSS} body — the theme renamed it, and guessing at another node "
@@ -257,17 +260,17 @@ def acquire(base_url: str, workdir: Path, *, slug: str, title: str | None) -> Ac
         "starlight.acquire",
         scope=scope,
         sitemap=sitemap,
-        pages=crawl.saved,
-        lost=crawl.lost,
+        pages=staged.pages,
+        lost=staged.lost,
         slug=slug,
         truncated=truncated or crawl.stalled,
     )
     return AcquireResult(
-        raw_dir=workdir / "raw",
+        raw_dir=raw,
         kind="html",
         slug=slug,
-        pages=crawl.saved,
+        pages=staged.pages,
         title=title,
         truncated=truncated or crawl.stalled,
-        lost=crawl.lost,
+        lost=staged.lost,
     )

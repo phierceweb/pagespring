@@ -14,10 +14,10 @@ from bs4.element import Tag
 from pw_foundation.log import get_logger
 from pw_foundation.utils.hashing import content_hash
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
 from pagespring.config import cfg
-from pagespring.liveness import ProgressWatchdog
+from pagespring.liveness import CrawlProgress, ProgressWatchdog
 from pagespring.patterns._site import (
     absolutize_refs,
     flatten_responsive_images,
@@ -139,7 +139,10 @@ def acquire(base_url: str, workdir: Path, *, slug: str, title: str | None) -> Ac
     watchdog = ProgressWatchdog(stall_after_s=cfg.CRAWL_STALL_AFTER_S, now=time.monotonic)
     # Breadth-first, so a cap keeps the manual's upper levels rather than one
     # cross-reference chain; reading_order sets the staged order.
-    while queue and len(pages) < _MAX_PAGES:
+    cap = http.page_cap(_MAX_PAGES)
+    progress = CrawlProgress("sphinx")
+    while queue and len(pages) < cap:
+        progress.report(staged=len(pages), lost=lost)
         if watchdog.stalled():
             idle = round(watchdog.idle_s())
             log.warning("sphinx.stalled", saved=len(pages), idle_s=idle, queued=len(queue))
@@ -185,11 +188,11 @@ def acquire(base_url: str, workdir: Path, *, slug: str, title: str | None) -> Ac
         queue.extend(found)
         http.polite_sleep()
     if queue:
-        log.warning("sphinx.capped", saved=len(pages), cap=_MAX_PAGES, queued=len(queue))
+        log.warning("sphinx.capped", saved=len(pages), cap=cap, queued=len(queue))
     truncated = bool(queue)
     for i, url in enumerate(reading_order(list(pages), alias, found_on, tocs)):
         stem = urlparse(url).path[len(prefix) :].strip("/").replace("/", "-") or "index"
-        (raw_dir / f"{i:04d}-{stem}.html").write_text(pages[url], encoding="utf-8")
+        raw_io.write_page(raw_dir, f"{i:04d}-{stem}.html", pages[url])
     log.info("sphinx.acquire", base=base, pages=len(pages), slug=slug)
     return AcquireResult(
         raw_dir=raw_dir,

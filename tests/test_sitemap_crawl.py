@@ -4,8 +4,9 @@ import pytest
 from bs4 import BeautifulSoup
 from pw_foundation.exceptions import InvalidInputError
 
-from pagespring import http
-from pagespring.base import Pattern
+from pagespring import http, raw_io
+from pagespring.base import AcquireResult, Pattern
+from pagespring.patterns import _sitemap, sitemap_crawl
 from pagespring.patterns.sitemap_crawl import SitemapCrawlPattern
 
 _H = "https://vendor.test"
@@ -68,11 +69,15 @@ def _serve(monkeypatch, pages, *, redirects=None, seen=None):
     monkeypatch.setattr(http, "polite_sleep", lambda *a, **k: None)
 
 
+def _fragments(acq):
+    """The fragments normalize joins, as the crawl's raw yields them."""
+    return _sitemap.staged_fragments(
+        AcquireResult(raw_dir=acq.raw_dir, kind="html", slug="s"), sitemap_crawl._EXTRACTORS
+    )
+
+
 def _sources(acq):
-    return [
-        f.read_text(encoding="utf-8").split(" -->", 1)[0].removeprefix("<!-- source: ")
-        for f in sorted(acq.raw_dir.glob("*.html"))
-    ]
+    return [f.split(" -->", 1)[0].removeprefix("<!-- source: ") for f in _fragments(acq)]
 
 
 @pytest.mark.parametrize(
@@ -117,7 +122,7 @@ def test_the_main_content_is_kept_and_the_chrome_dropped(tmp_path, monkeypatch):
     _serve(monkeypatch, _site())
 
     acq = SitemapCrawlPattern().acquire(f"{_H}/docs/sitemap.xml", tmp_path)
-    staged = sorted(acq.raw_dir.glob("*.html"))[1].read_text(encoding="utf-8")
+    staged = _fragments(acq)[1]
     soup = BeautifulSoup(staged, "html.parser")
 
     assert soup.find("h1").get_text() == "docs intro"
@@ -207,3 +212,30 @@ def test_normalize_over_an_empty_raw_dir_writes_an_empty_file(tmp_path):
     out = SitemapCrawlPattern().normalize(acq, tmp_path)
 
     assert out.read_text(encoding="utf-8") == ""
+
+
+def test_the_max_pages_setting_caps_the_crawl(tmp_path, monkeypatch):
+    _serve(monkeypatch, _site())
+    monkeypatch.setenv("PAGESPRING_MAX_PAGES", "2")
+
+    acq = SitemapCrawlPattern().acquire(f"{_H}/docs/sitemap.xml", tmp_path)
+
+    assert (acq.pages, acq.truncated) == (2, True)
+    assert len(list(raw_io.pages(acq.raw_dir, "*.html"))) == 2
+
+
+def test_the_crawl_reports_progress(tmp_path, monkeypatch):
+    from structlog.testing import capture_logs
+
+    from pagespring import liveness
+
+    _serve(monkeypatch, _site())
+    monkeypatch.setattr(liveness, "PROGRESS_EVERY_S", 0.0)
+
+    with capture_logs() as logs:
+        acq = SitemapCrawlPattern().acquire(f"{_H}/docs/sitemap.xml", tmp_path)
+
+    events = [e for e in logs if e["event"] == "crawl.progress"]
+    assert events and all(e["crawl"] == "sitemap_crawl" for e in events)
+    assert events[-1]["staged"] <= acq.pages
+    assert [e["staged"] for e in events] == sorted(e["staged"] for e in events)

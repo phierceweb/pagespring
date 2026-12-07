@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from pw_foundation.exceptions import InvalidInputError
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.patterns import _mediawiki
 from pagespring.patterns.docs_probe import DocsProbePattern
 
@@ -107,7 +107,9 @@ def _acquire(tmp_path, monkeypatch, api_pages=None, *, page=None, slug="example"
 
 
 def _staged(acq):
-    return [f.read_text(encoding="utf-8") for f in sorted(acq.raw_dir.glob("*.html"))]
+    files = raw_io.pages(acq.raw_dir, "*.html")
+    assert all(p.suffix == ".gz" for p in files)
+    return [raw_io.read_page(f) for f in files]
 
 
 def test_generator_meta_names_mediawiki():

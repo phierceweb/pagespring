@@ -8,7 +8,7 @@ import pytest
 from bs4 import BeautifulSoup
 from pw_foundation.exceptions import InvalidInputError
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.patterns import _paligo
 
 ROOT = "https://docs.vendor.example/widget5"
@@ -101,7 +101,9 @@ def test_takes_the_content_article_not_the_empty_search_shell(tmp_path, monkeypa
     monkeypatch.setattr(http, "fetch_text", _fetch())
 
     acq = _paligo.acquire(f"{ROOT}/index.html", tmp_path, slug="widget5", title=None)
-    joined = "\n".join(p.read_text(encoding="utf-8") for p in sorted(acq.raw_dir.glob("*.html")))
+    files = raw_io.pages(acq.raw_dir, "*.html")
+    assert all(p.suffix == ".gz" for p in files)
+    joined = "\n".join(raw_io.read_page(p) for p in files)
 
     assert "Insert Widget on a track." in joined
     assert "search-result-wrapper" not in joined
@@ -112,7 +114,7 @@ def test_absolutizes_asset_refs(tmp_path, monkeypatch):
     monkeypatch.setattr(http, "fetch_text", _fetch())
 
     acq = _paligo.acquire(f"{ROOT}/index.html", tmp_path, slug="widget5", title=None)
-    joined = "\n".join(p.read_text(encoding="utf-8") for p in sorted(acq.raw_dir.glob("*.html")))
+    joined = "\n".join(raw_io.read_page(p) for p in raw_io.pages(acq.raw_dir, "*.html"))
 
     assert f"{ROOT}/images/ui.png" in joined
     assert "../images" not in joined
@@ -133,7 +135,9 @@ def test_an_unfetchable_page_counts_as_lost(tmp_path, monkeypatch):
 
     assert acq.lost == 1
     assert acq.pages == 1
-    assert not any("equalizer" in p.name for p in acq.raw_dir.glob("*.html"))
+    assert not any(
+        "equalizer" in raw_io.logical_name(p) for p in raw_io.pages(acq.raw_dir, "*.html")
+    )
 
 
 def test_a_page_without_the_content_article_counts_as_lost(tmp_path, monkeypatch):
@@ -151,7 +155,9 @@ def test_a_page_without_the_content_article_counts_as_lost(tmp_path, monkeypatch
 
     assert acq.lost == 1
     assert acq.pages == 1
-    assert not any("equalizer" in p.name for p in acq.raw_dir.glob("*.html"))
+    assert not any(
+        "equalizer" in raw_io.logical_name(p) for p in raw_io.pages(acq.raw_dir, "*.html")
+    )
 
 
 def test_missing_index_is_an_input_error(tmp_path, monkeypatch):
@@ -259,6 +265,8 @@ def test_a_viewport_holding_more_than_one_picture_or_any_text_keeps_its_table():
 
 
 _BOX_CLASSES = ("note", "tip", "caution", "warning", "important", "caution note", "sidebar")
+# Near-miss boxes: a class that only contains a box's name, or a box class on another element.
+_NOT_BOX_CLASSES = ("tooltip", "footnote", "notes")
 _WRAPS = ("{}", '<a href="https://x.example/{n}">{}</a>', "<span>{}</span>", "<p>{}</p>")
 _FILLERS = (
     "<br/>",
@@ -281,17 +289,32 @@ _TITLES = (
     (' <a id="UUID-s{n}"></a> Note ', "Note:", ("UUID-s{n}",)),
     ('<a id="o{n}" href="https://x.example/o{n}">See <b>Setup</b></a>', "See Setup:", ("o{n}",)),
     ('<span id="p{n}"><a id="q{n}"></a>Important</span>', "Important:", ("p{n}", "q{n}")),
+    ('<span id="z{n}"><a id="b{n}"></a>Note</span>', "Note:", ("z{n}", "b{n}")),
     ("Note <!-- internal -->", "Note:", ()),
     ("<!--TODO-->Warning", "Warning:", ()),
     ("<p>Note</p>", "Note:", ()),
     ("<div>Warning</div>", "Warning:", ()),
     ("<h4>Note</h4>", "Note:", ()),
+    ("Important!", "Important!", ()),
+    ("Learn more: Widget {n}", "Learn more: Widget {n}", ()),
+    ("\u6ce8\u8a18\uff1a", "\u6ce8\u8a18\uff1a", ()),
+    ("\u6ce8\u8a18\uff1a\u6982\u8981", "\u6ce8\u8a18\uff1a\u6982\u8981", ()),
+    ("Mode (beta)", "Mode (beta):", ()),
+    ("Step {n}", "Step {n}:", ()),
+    ("", None, ()),
+    ("&#160;", None, ()),
+    ('<a id="e{n}"></a> ', None, ("e{n}",)),
+    ('<a id=""></a>Note', "Note:", ()),
+    ('<span id="">Tip</span>', "Tip:", ()),
+    ('<a id=""></a>', None, ()),
 )
 # CHANGELOG.md's sentences about these shapes, pinned word for word.
 _STATED = (
     "becomes a bold label of its text",
     "An id on the heading or inside it is kept as a link target.",
     'They act only on a box\'s `class="title"` heading and a `table.image-viewport`.',
+    "**A Paligo box label gains a colon** only when its text ends in a letter, digit or closing "
+    "bracket and holds no ASCII or full-width colon; a title with no text leaves only its anchors.",
 )
 
 
@@ -325,25 +348,38 @@ def _viewport(rng, n):
 
 
 def _box(rng, n):
-    """An admonition-like box and what it becomes: a direct ``class="title"`` heading turns into a
-    ``<p>`` holding an empty anchor per id inside it and a bold label of its text."""
-    cls = rng.choice(_BOX_CLASSES)
+    """A box and what it becomes: a ``div`` box's first direct title heading turns into a ``<p>``, with
+    its ``lang``, ``dir`` and ids' anchors, of a bold label; near misses stay as they are."""
+    cls = rng.choice(_BOX_CLASSES + _NOT_BOX_CLASSES)
+    tag = "section" if rng.random() < 0.15 else "div"
     title, label, inner = rng.choice(_TITLES)
     title = title.format(n=n)
     level = rng.randint(1, 6)
-    ident = f' id="h{n}"' if rng.random() < 0.3 else ""
+    ident = rng.choice((f' id="h{n}"', ' id=""', "", ""))
+    extra = rng.choice(
+        ("", "", f' data-ref="r{n}"', ' lang="he"', ' dir="rtl"', ' lang="" dir="ltr"')
+    )
     kind = rng.choice(("title", "big title", "", "subtitle"))
     hclass = f' class="{kind}"' if kind else ""
-    head = f"<h{level}{ident}{hclass}>{title}</h{level}>"
-    box = '<div class="{}">{}<p>body {}</p></div>'
+    name = "p" if rng.random() < 0.15 else f"h{level}"
+    head = f"<{name}{ident}{extra}{hclass}>{title}</{name}>"
+    box = f'<{tag} class="{{}}">{{}}<p>body {{}}</p></{tag}>'
     if rng.random() < 0.3:
         kept = box.format(cls, f"<div>{head}</div>", n)
         return kept, kept
-    if cls == "sidebar" or kind not in ("title", "big title"):
+    is_box = tag == "div" and cls in _BOX_CLASSES and cls != "sidebar"
+    if not is_box or name == "p" or kind not in ("title", "big title"):
         return box.format(cls, head, n), box.format(cls, head, n)
+    second = f'<h{level} class="title">Second {n}</h{level}>' if rng.random() < 0.2 else ""
     anchors = "".join(f'<a id="{i.format(n=n)}"></a>' for i in inner)
-    para = f"<p{ident}>{anchors}<strong>{label}</strong></p>"
-    return box.format(cls, head, n), box.format(cls, para, n)
+    ident = "" if ident == ' id=""' else ident
+    if label is None:
+        own = f'<a id="h{n}"></a>' if ident else ""
+        return box.format(cls, head + second, n), box.format(cls, own + anchors + second, n)
+    label = label.format(n=n)
+    kept = "" if "data-ref" in extra else extra
+    para = f"<p{ident}{kept}>{anchors}<strong>{label}</strong></p>"
+    return box.format(cls, head + second, n), box.format(cls, para + second, n)
 
 
 def _kept(soup):
@@ -373,9 +409,9 @@ def test_tidy_markup_on_generated_viewports_and_boxes(seed):
         soup = BeautifulSoup("".join(parts), "html.parser")
         _paligo.tidy_markup(soup, soup)
 
-        assert [str(b) for b in soup.find_all("div", recursive=False)] == boxes, n
+        assert [str(b) for b in soup.find_all(["div", "section"], recursive=False)] == boxes, n
         for doc in (before, soup):
-            for b in doc.find_all("div", recursive=False):
+            for b in doc.find_all(["div", "section"], recursive=False):
                 b.decompose()
         assert len(soup.select("table.image-viewport")) == kept, n
         strays = [e for e in soup.find_all(_TABLE_PARTS) if not e.find_parent("table")]
@@ -391,3 +427,82 @@ def test_the_changelog_states_what_the_generated_test_checks():
     changelog = (Path(__file__).resolve().parents[1] / "CHANGELOG.md").read_text(encoding="utf-8")
     text = " ".join(changelog.split())
     assert [s for s in _STATED if s not in text] == []
+
+
+def test_the_max_pages_setting_caps_the_crawl(tmp_path, monkeypatch):
+    monkeypatch.setattr(http, "fetch_text", _fetch())
+    monkeypatch.setenv("PAGESPRING_MAX_PAGES", "1")
+
+    acq = _paligo.acquire(f"{ROOT}/index.html", tmp_path, slug="widget5", title=None)
+
+    assert (acq.pages, acq.truncated) == (1, True)
+    assert len(list(raw_io.pages(acq.raw_dir, "*.html"))) == 1
+
+
+def _label(title_html: str) -> str:
+    soup = BeautifulSoup(f'<div class="note">{title_html}<p>body</p></div>', "html.parser")
+    _paligo.tidy_markup(soup, soup)
+    return str(soup.div).removeprefix('<div class="note">').removesuffix("<p>body</p></div>")
+
+
+@pytest.mark.parametrize(
+    ("title", "label"),
+    [
+        ("Note", "Note:"),
+        ("Important!", "Important!"),
+        ("Learn more: Neutron 5 Assistant", "Learn more: Neutron 5 Assistant"),
+        ("注記：", "注記："),
+        ("注記", "注記:"),
+        ("注記：概要", "注記：概要"),
+        ("Step 2", "Step 2:"),
+        ("Mode (beta)", "Mode (beta):"),
+        ("Note.", "Note."),
+        ("Note:", "Note:"),
+    ],
+)
+def test_a_label_gains_a_colon_only_after_a_letter_digit_or_bracket_and_without_one(title, label):
+    assert _label(f'<h3 class="title">{title}</h3>') == f"<p><strong>{label}</strong></p>"
+
+
+_ENDS_GAIN = "aZ\u00e9\u6ce8\u05d4\u0416" + "07\u0663" + ")]}\uff09\u300d"
+_ENDS_KEEP = ".!?-([\u2026\ufe55\u2236\ua789"
+_COLONS = ":\uff1a"
+
+
+def test_each_generated_label_gains_a_colon_as_the_changelog_says():
+    rng = random.Random(38)
+    for _ in range(1000):
+        body = "".join(rng.choice(_ENDS_GAIN + _ENDS_KEEP + " ") for _ in range(rng.randint(0, 6)))
+        if rng.random() < 0.3:
+            at = rng.randint(0, len(body))
+            body = body[:at] + rng.choice(_COLONS) + body[at:]
+        text = (body + rng.choice(_ENDS_GAIN + _ENDS_KEEP + _COLONS)).strip() or "x"
+        gains = text[-1] in _ENDS_GAIN and not any(c in text for c in _COLONS)
+        want = f"{' '.join(text.split())}{':' if gains else ''}"
+
+        assert _label(f'<h3 class="title">{text}</h3>') == f"<p><strong>{want}</strong></p>", text
+
+
+@pytest.mark.parametrize("empty", ["", "&nbsp;", "  ", "<span></span>"])
+def test_an_empty_title_is_replaced_by_its_anchors_alone(empty):
+    assert _label(f'<h3 class="title">{empty}</h3>') == ""
+    assert (
+        _label(f'<h3 class="title" id="t1"><a id="u2"></a>{empty}</h3>')
+        == '<a id="t1"></a><a id="u2"></a>'
+    )
+
+
+def test_a_label_keeps_the_headings_language_and_direction():
+    assert (
+        _label(
+            '<h3 class="title" id="t1" dir="rtl" lang="he" data-x="y">\u05d4\u05e2\u05e8\u05d4</h3>'
+        )
+        == '<p dir="rtl" id="t1" lang="he"><strong>\u05d4\u05e2\u05e8\u05d4:</strong></p>'
+    )
+
+
+def test_an_empty_id_gives_no_anchor():
+    assert (
+        _label('<h3 class="title" id=""><a id=""></a>Note</h3>') == "<p><strong>Note:</strong></p>"
+    )
+    assert _label('<h3 class="title" id=""><span id=""></span></h3>') == ""

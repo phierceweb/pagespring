@@ -4,7 +4,7 @@ sidebar (mocked fetch)."""
 import pytest
 from pw_foundation.exceptions import ClientError, InvalidInputError
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.patterns import _hugo
 
 _SITEMAP = """<?xml version="1.0" encoding="UTF-8"?>
@@ -105,7 +105,7 @@ def test_extracts_main_drops_chrome_and_absolutizes(tmp_path, monkeypatch):
         "https://docs.example.com/prod/en/index.html",
         sitemap_at="https://docs.example.com/prod/en/sitemap.xml",
     )
-    joined = "\n".join(p.read_text(encoding="utf-8") for p in sorted(acq.raw_dir.glob("*.html")))
+    joined = "\n".join(raw_io.read_page(p) for p in raw_io.pages(acq.raw_dir, "*.html"))
 
     assert "Set the target level." in joined
     assert "sidebar nav links" not in joined
@@ -231,8 +231,8 @@ def test_each_child_sitemap_is_a_site_root_for_taxonomy_pages(tmp_path, monkeypa
 
     acq = _hugo.acquire("https://docs.example.com/prod/", tmp_path, slug="prod", title=None)
 
-    staged = sorted(p.name for p in acq.raw_dir.glob("*.html"))
-    assert staged == ["0000-prod-en-index.html", "0001-prod-en-alm-tags-index.html"]
+    staged = sorted(p.name for p in raw_io.pages(acq.raw_dir, "*.html"))
+    assert staged == ["0000-prod-en-index.html.gz", "0001-prod-en-alm-tags-index.html.gz"]
 
 
 def test_a_page_without_main_counts_as_lost(tmp_path, monkeypatch):
@@ -256,7 +256,7 @@ def test_a_page_without_main_counts_as_lost(tmp_path, monkeypatch):
 
     assert acq.lost == 1
     assert acq.pages == 1
-    assert not any("alm" in p.name for p in acq.raw_dir.glob("*.html"))
+    assert not any("alm" in raw_io.logical_name(p) for p in raw_io.pages(acq.raw_dir, "*.html"))
 
 
 @pytest.mark.parametrize(
@@ -365,8 +365,8 @@ def _crawl(tmp_path, monkeypatch, sitemap, pages):
     monkeypatch.setattr(http, "fetch_text", fetch)
     acq = _hugo.acquire(_ROOT, tmp_path, slug="docs", title=None)
     staged = [
-        p.read_text(encoding="utf-8").split(" -->", 1)[0].removeprefix(f"<!-- source: {_ROOT}")
-        for p in sorted(acq.raw_dir.glob("*.html"))
+        raw_io.read_page(p).split(" -->", 1)[0].removeprefix(f"<!-- source: {_ROOT}")
+        for p in raw_io.pages(acq.raw_dir, "*.html")
     ]
     return acq, staged, fetched
 
@@ -381,7 +381,7 @@ def test_pages_are_staged_in_sidebar_order_not_sitemap_order(tmp_path, monkeypat
 
     assert staged == nav
     assert acq.pages == 4
-    assert [p.name for p in sorted(acq.raw_dir.glob("*.html"))][0] == "0000-docs.html"
+    assert [p.name for p in raw_io.pages(acq.raw_dir, "*.html")][0] == "0000-docs.html.gz"
 
 
 def test_a_page_at_a_long_path_stages_under_a_short_file_name(tmp_path, monkeypatch):

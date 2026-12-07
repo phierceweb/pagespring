@@ -12,9 +12,9 @@ from typing import Protocol
 from pw_foundation.exceptions import FlowException
 from pw_foundation.log import get_logger
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.config import cfg
-from pagespring.liveness import ProgressWatchdog
+from pagespring.liveness import CrawlProgress, ProgressWatchdog
 from pagespring.patterns._site import toc_heading
 
 log = get_logger(__name__)
@@ -71,7 +71,9 @@ def stage_toc[T: TocItem](
     digests: set[str] = set()
     saved = lost = 0
     watchdog = ProgressWatchdog(stall_after_s=cfg.CRAWL_STALL_AFTER_S, now=time.monotonic)
+    progress = CrawlProgress(event)
     for i, item in enumerate(items):
+        progress.report(staged=saved, lost=lost)
         name = key(item)
         if name is None:
             pending.append(toc_heading(item.depth, item.title))
@@ -102,10 +104,11 @@ def stage_toc[T: TocItem](
             pending.extend(kept)
             continue
         digests.add(section.digest)
-        (raw_dir / f"{saved:04d}-{section.stem}.html").write_text(
+        raw_io.write_page(
+            raw_dir,
+            f"{saved:04d}-{section.stem}.html",
             f"<!-- source: {section.source} -->\n<section>\n{''.join(pending)}\n{section.html}\n"
             "</section>\n",
-            encoding="utf-8",
         )
         pending.clear()
         saved += 1

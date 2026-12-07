@@ -149,3 +149,9 @@ def test_a_node_its_chunk_does_not_title_keeps_its_children():
     placements = {(0, 1): ("/Content/Orphan.htm", "Orphan")}
 
     assert _walk("[{i:0,c:0,n:[{i:1,c:0}]}]", placements) == [(1, "Orphan", "Content/Orphan.htm")]
+
+
+def test_a_byte_order_mark_before_the_toc_is_ignored():
+    assert _flare_toc.read_toc("\ufeff" + _TOC, source="Guide.js") == _flare_toc.read_toc(
+        _TOC, source="Guide.js"
+    )

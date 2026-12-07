@@ -5,7 +5,7 @@ import urllib.error
 import pytest
 from pw_foundation.exceptions import InvalidInputError
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
 from pagespring.patterns.microsoft_support import MicrosoftSupportPattern
 
@@ -316,7 +316,8 @@ def test_acquire_extracts_articles(tmp_path, monkeypatch):
     assert acq.kind == "html"
     assert acq.slug == "excel"
     assert acq.pages == 2
-    assert len(list(acq.raw_dir.glob("*.html"))) == 2
+    files = raw_io.pages(acq.raw_dir, "*.html")
+    assert [p.suffix for p in files] == [".gz", ".gz"]
 
     html = p.normalize(acq, tmp_path).read_text(encoding="utf-8")
     assert "<h1>Excel Help</h1>" in html

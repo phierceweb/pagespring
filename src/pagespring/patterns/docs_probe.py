@@ -6,13 +6,13 @@ from __future__ import annotations
 import html
 import shutil
 from pathlib import Path
-from types import ModuleType
+from typing import Protocol
 from urllib.parse import urlparse
 
 from pw_foundation.exceptions import InvalidInputError
 from pw_foundation.log import get_logger
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import IMAGES_DIR, AcquireResult
 from pagespring.patterns import (
     _antora,
@@ -28,6 +28,7 @@ from pagespring.patterns import (
     _mediawiki,
     _mkdocs,
     _paligo,
+    _sitemap,
     _spec_ui,
     _sphinx,
     _st4,
@@ -36,7 +37,7 @@ from pagespring.patterns import (
     _wordpress,
     _writerside,
 )
-from pagespring.patterns._detect import detect
+from pagespring.patterns._detect import Detection, detect
 from pagespring.patterns._site import (
     slug_from_host,
 )
@@ -48,7 +49,16 @@ from pagespring.patterns.zendesk_help import ZendeskHelpPattern
 
 log = get_logger(__name__)
 
-_STRATEGIES: dict[str, ModuleType] = {
+
+class Strategy(Protocol):
+    """A generator's acquire for ``docs_probe``: each ``patterns/_<route>.py`` module is one."""
+
+    def acquire(
+        self, base: str, workdir: Path, /, *, slug: str, title: str | None
+    ) -> AcquireResult: ...
+
+
+_STRATEGIES: dict[str, Strategy] = {
     "clickhelp": _clickhelp,
     "paligo": _paligo,
     "st4": _st4,
@@ -72,6 +82,8 @@ _STRATEGIES: dict[str, ModuleType] = {
 
 class DocsProbePattern:
     name = "docs_probe"
+    single_fetch = False
+    opt_in = False
 
     def match(self, url: str) -> bool:
         # Last-resort claim on anything web-shaped the specific patterns declined.
@@ -79,6 +91,11 @@ class DocsProbePattern:
 
     def acquire(self, url: str, workdir: Path) -> AcquireResult:
         found = detect(url)
+        acq = self._hand_off(found, workdir)
+        acq.route = found.route
+        return acq
+
+    def _hand_off(self, found: Detection, workdir: Path) -> AcquireResult:
         if found.route == "openapi":
             acq = ApiSpecPattern().acquire(found.final, workdir, text=found.home)
             acq.single_document = True
@@ -140,14 +157,14 @@ class DocsProbePattern:
             return ApiSpecPattern().normalize(acq, workdir)
         if acq.kind == "markdown":
             parts = [
-                _gitbook.strip_banner(f.read_text(encoding="utf-8"))
-                for f in sorted(acq.raw_dir.glob("*.md"))
+                _gitbook.strip_banner(raw_io.read_page(f))
+                for f in raw_io.pages(acq.raw_dir, "*.md")
             ]
             out = workdir / f"{acq.slug}.md"
             out.write_text("\n\n---\n\n".join(parts), encoding="utf-8")
             log.info("docs_probe.normalize", slug=acq.slug, out=str(out), pages=len(parts))
             return out
-        fragments = [f.read_text(encoding="utf-8") for f in sorted(acq.raw_dir.glob("*.html"))]
+        fragments = _sitemap.staged_fragments(acq, _LEDGER_EXTRACTORS)
         out = workdir / f"{acq.slug}.html"
         if not fragments:
             # 0 bytes trips orchestrate's EmptyOutputError before staging — a
@@ -166,3 +183,7 @@ class DocsProbePattern:
             shutil.copytree(bundled, out.parent / IMAGES_DIR, dirs_exist_ok=True)
         log.info("docs_probe.normalize", slug=acq.slug, out=str(out), pages=len(fragments))
         return out
+
+
+# The strategies that keep pages as fetched, by the name their ledger records.
+_LEDGER_EXTRACTORS: dict[str, _sitemap.Extract] = {"starlight": _starlight.extract}

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
 from pagespring.patterns import github_markdown
 from pagespring.patterns.github_markdown import GitHubMarkdownPattern
@@ -62,6 +62,7 @@ def test_acquire_recursive_orders_by_toc_excludes_meta(tmp_path, monkeypatch):
     assert acq.kind == "markdown"
     assert acq.slug == "laravel-docs"
     assert acq.pages == 3  # routing, installation, guides/deploy — meta excluded
+    assert [f.suffix for f in raw_io.pages(acq.raw_dir, "*.md")] == [".gz"] * 3
 
     text = p.normalize(acq, tmp_path).read_text(encoding="utf-8")
     # TOC order first (Routing before Installation), then nested rest (guides/deploy).

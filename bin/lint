@@ -2,7 +2,7 @@
 # Lint gate (same as CI): ruff check + ruff format check over src, tests and the
 # extension-less python in bin/ (which pre-commit types by shebang, so a file left
 # out here fails at commit time), mypy strict over src/, pw-foundation's structural build
-# gate (file-size), and the framework-first gate.
+# gate (file-size), the framework-first gate, and pip check (installed dependencies agree).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -12,3 +12,4 @@ cd "$ROOT"
 .venv/bin/python -m mypy src
 .venv/bin/python -m pw_foundation.guards --root src/pagespring
 .venv/bin/python bin/check-framework
+.venv/bin/python -m pip check

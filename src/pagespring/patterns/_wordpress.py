@@ -13,7 +13,7 @@ from pw_foundation.exceptions import InvalidInputError
 from pw_foundation.log import get_logger
 from pw_foundation.utils.slugify import slugify
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
 from pagespring.patterns._site import (
     absolutize_refs,
@@ -89,9 +89,8 @@ def acquire(url: str, workdir: Path, *, slug: str, title: str | None) -> Acquire
 
     raw_dir = workdir / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
-    (raw_dir / "0000.html").write_text(
-        f"<!-- source: {url} -->\n<section>\n{cleaned}\n</section>\n",
-        encoding="utf-8",
+    raw_io.write_page(
+        raw_dir, "0000.html", f"<!-- source: {url} -->\n<section>\n{cleaned}\n</section>\n"
     )
 
     post_slug = slugify(str(post.get("slug") or "")) or slug

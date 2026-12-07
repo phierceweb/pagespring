@@ -14,10 +14,10 @@ from pw_foundation.exceptions import InvalidInputError
 from pw_foundation.log import get_logger
 from pw_foundation.utils.io import atomic_write_json
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
 from pagespring.config import cfg
-from pagespring.liveness import ProgressWatchdog
+from pagespring.liveness import CrawlProgress, ProgressWatchdog
 from pagespring.patterns._apple_merge import build_merged_html, toc_topic_slugs
 
 log = get_logger(__name__)
@@ -79,7 +79,10 @@ def _crawl(
         # The merge builds its outline and title from welcome's TOC; topics never link back.
         queue.appendleft(_welcome_url(start_url, slug, platform))
     watchdog = ProgressWatchdog(stall_after_s=cfg.CRAWL_STALL_AFTER_S, now=time.monotonic)
-    while queue and saved < _MAX_PAGES:
+    cap = http.page_cap(_MAX_PAGES)
+    progress = CrawlProgress("apple_help")
+    while queue and saved < cap:
+        progress.report(staged=saved, lost=len(failed))
         if watchdog.stalled():
             log.warning(
                 "apple_help.stalled",
@@ -102,9 +105,9 @@ def _crawl(
         # Mark the post-redirect identity seen too: a short-form URL lands on the
         # long form, and the long form is usually linked elsewhere as well.
         seen_ids.add(topic_key(final_url))
-        out_path = outdir / f"{_page_id(final_url)}.html"
-        if not out_path.exists():
-            out_path.write_text(body, encoding="utf-8")
+        name = f"{_page_id(final_url)}.html"
+        if raw_io.find(outdir, name) is None:
+            raw_io.write_page(outdir, name, body)
             saved += 1
             watchdog.progress()
         for rel in path_re.findall(body):
@@ -115,7 +118,7 @@ def _crawl(
                 queue.append(nxt)
         http.polite_sleep()
     if queue:
-        log.warning("apple_help.capped", saved=saved, cap=_MAX_PAGES, queued=len(queue))
+        log.warning("apple_help.capped", saved=saved, cap=cap, queued=len(queue))
     atomic_write_json(outdir / CRAWL_FAILURES, {"failed": failed})
     return saved, bool(queue), len(failed), platform or "mac"
 
@@ -154,6 +157,8 @@ def _recorded_failures(raw_dir: Path) -> set[str] | None:
 
 class AppleHelpPattern:
     name = "apple_help"
+    single_fetch = False
+    opt_in = False
 
     def match(self, url: str) -> bool:
         p = urlparse(url)
@@ -180,7 +185,8 @@ class AppleHelpPattern:
     def normalize(self, acq: AcquireResult, workdir: Path) -> Path:
         out_path = workdir / f"{acq.slug}.html"
         merged, dropped = build_merged_html(acq.raw_dir, acq.slug)
-        topics = [p for p in acq.raw_dir.glob("*.html") if p.name != "welcome.html"]
+        pages = raw_io.pages(acq.raw_dir, "*.html")
+        topics = [p for p in pages if raw_io.logical_name(p) != "welcome.html"]
         if len(dropped) == len(topics):
             # The titled wrapper alone is non-empty, so staging would accept it and
             # clear the guide it replaces.
@@ -188,10 +194,10 @@ class AppleHelpPattern:
                 f"{acq.slug}: the crawl captured no topic page — the guide's link shape "
                 "changed, or every fetch failed. Nothing was staged."
             )
-        saved = {_topic_key(p.stem) for p in acq.raw_dir.glob("*.html")}
+        saved = {_topic_key(raw_io.logical_stem(p)) for p in pages}
         unfetched = sorted(
             s
-            for s in toc_topic_slugs(acq.raw_dir / "welcome.html", acq.slug)
+            for s in toc_topic_slugs(raw_io.find(acq.raw_dir, "welcome.html"), acq.slug)
             if _topic_key(s) not in saved
         )
         if unfetched:

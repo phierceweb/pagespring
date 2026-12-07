@@ -29,11 +29,11 @@ bin/setup        # venv + editable install with [dev] + pre-commit hooks + pre-p
 
 ## Before you open a pull request
 
-These checks run in CI and as pre-commit hooks — run them locally first:
+These checks run in CI, and all but `pip check` also as pre-commit hooks — run them locally first:
 
 ```bash
 bin/test    # pytest — full suite, must be green
-bin/lint    # ruff check + ruff format --check + mypy (strict) + file-size gate
+bin/lint    # ruff check + ruff format --check + mypy (strict) + structural gate + framework-first + pip check
 ```
 
 And hold the change to these standards:

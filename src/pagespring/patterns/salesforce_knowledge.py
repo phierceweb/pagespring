@@ -14,8 +14,9 @@ from pw_core.utils.url_parse import domain_of
 from pw_foundation.log import get_logger
 from pw_foundation.utils.slugify import slugify
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
+from pagespring.liveness import CrawlProgress
 from pagespring.patterns import _aura
 from pagespring.patterns._file_url import owned_by_file_pattern
 from pagespring.patterns._site import (
@@ -82,6 +83,8 @@ def _clean(body: str, page_url: str) -> str:
 
 class SalesforceKnowledgePattern:
     name = "salesforce_knowledge"
+    single_fetch = False
+    opt_in = False
 
     def match(self, url: str) -> bool:
         path = urlparse(url).path
@@ -93,15 +96,16 @@ class SalesforceKnowledgePattern:
         self, site: _aura.AuraSite, topic_id: str, page_uri: str
     ) -> tuple[list[dict[str, Any]], bool]:
         rows: list[dict[str, Any]] = []
-        while len(rows) < _MAX_ARTICLES:
+        cap = http.page_cap(_MAX_ARTICLES)
+        while len(rows) < cap:
             params = {"limit": _PAGE_SIZE, "offset": len(rows), "topicIds": topic_id}
             page = _aura.return_value(_aura.call(site, _LIST, params, page_uri=page_uri)) or []
             rows.extend(row["article"] for row in page)
             http.polite_sleep()
-            if len(page) < _PAGE_SIZE:
+            if len(page) < _PAGE_SIZE and len(rows) <= cap:
                 return rows, False
-        log.warning("salesforce_knowledge.capped", topic=topic_id, cap=_MAX_ARTICLES)
-        return rows[:_MAX_ARTICLES], True
+        log.warning("salesforce_knowledge.capped", topic=topic_id, cap=cap)
+        return rows[:cap], True
 
     def acquire(self, url: str, workdir: Path) -> AcquireResult:
         final, shell = http.fetch_text(url)
@@ -140,7 +144,9 @@ class SalesforceKnowledgePattern:
         raw_dir = workdir / "raw"
         raw_dir.mkdir(parents=True, exist_ok=True)
         saved = lost = 0
+        progress = CrawlProgress("salesforce_knowledge")
         for art in articles:
+            progress.report(staged=saved, lost=lost)
             article_id, url_name = art["id"], art["urlName"]
             src = f"{origin}/s/article/{url_name}?language={language}"
             descriptor = f"{article_id}{_ARTICLE_FIELDS}"
@@ -163,10 +169,11 @@ class SalesforceKnowledgePattern:
             heading = str(fields.get("Title") or art.get("title") or url_name)
             if not topic:
                 title = heading
-            (raw_dir / f"{saved:04d}.html").write_text(
+            raw_io.write_page(
+                raw_dir,
+                f"{saved:04d}.html",
                 f"<!-- source: {src} -->\n<section>\n<h2>{_html.escape(heading)}</h2>\n"
                 f"{_clean(body, src)}\n</section>\n",
-                encoding="utf-8",
             )
             saved += 1
 
@@ -191,7 +198,7 @@ class SalesforceKnowledgePattern:
 
     def normalize(self, acq: AcquireResult, workdir: Path) -> Path:
         title = acq.title or f"{acq.slug.replace('-', ' ').title()} Help"
-        parts = [p.read_text(encoding="utf-8") for p in sorted(acq.raw_dir.glob("*.html"))]
+        parts = [raw_io.read_page(p) for p in raw_io.pages(acq.raw_dir, "*.html")]
         doc = (
             '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
             f"<title>{_html.escape(title)}</title></head>\n<body>\n"

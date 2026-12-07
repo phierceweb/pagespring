@@ -147,7 +147,7 @@ def audit_slug(slug: str) -> list[Finding]:
     if (
         m["kind"] != "pdf"
         and pattern is not None
-        and not getattr(pattern, "single_fetch", False)
+        and not pattern.single_fetch
         and not m.get("single_document")
         and m["pages"] == 1
     ):
@@ -181,8 +181,8 @@ def audit_slug(slug: str) -> list[Finding]:
                         "image_ref_declined",
                         "warning",
                         f"{declined} remote image ref(s) localize does not fetch "
-                        "(its matcher does not take them: not an image URL, an unreadable host or "
-                        "port, an uppercase markdown scheme)",
+                        "(its matcher does not take them, such as not an image URL, an unreadable "
+                        "host or port, an uppercase markdown scheme)",
                     )
                 )
             if gone:
@@ -206,7 +206,8 @@ def audit_slug(slug: str) -> list[Finding]:
                     "broken_image_ref",
                     "error",
                     f"{len(dangling)} local image ref(s) point at missing files "
-                    f"(e.g. {dangling[0]}) — re-ingest and re-localize",
+                    f"(e.g. {dangling[0]}) — re-ingest and re-localize to restore lost files; "
+                    "neither helps where the source itself lacks the file",
                 )
             )
 

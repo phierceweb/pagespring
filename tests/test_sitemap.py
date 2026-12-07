@@ -4,8 +4,8 @@ shared by the sitemap-driven crawls (mocked fetch, no network)."""
 import pytest
 from pw_foundation.exceptions import InvalidInputError
 
-from pagespring import http
-from pagespring.patterns import _readable, _sitemap
+from pagespring import http, raw_io
+from pagespring.patterns import _raw_ledger, _readable, _sitemap
 
 _URLSET = """<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
@@ -160,11 +160,34 @@ def test_crawl_stages_pages_in_order_and_counts_what_it_loses(tmp_path, monkeypa
         event="t",
     )
 
-    files = sorted((tmp_path / "raw").glob("*.html"))
-    assert [f.name for f in files] == ["0000-a.html", "0001-b.html"]
-    assert files[0].read_text(encoding="utf-8").startswith("<!-- source: https://d.test/a/ -->")
+    raw = tmp_path / "raw"
+    ledger = _raw_ledger.read_ledger(raw)
+    # Every in-scope page the site built is kept as fetched, the empty one and the repeat too.
+    assert [(p.file, p.final) for p in ledger.pages] == [
+        ("0000-a.html", "https://d.test/a/"),
+        ("0001-empty.html", "https://d.test/empty/"),
+        ("0002-dupe.html", "https://d.test/dupe/"),
+        ("0003-b.html", "https://d.test/b/"),
+    ]
+    assert (ledger.strategy, ledger.fetch_lost) == ("t", 1)
+    assert sorted(p.name for p in raw.iterdir()) == [
+        "0000-a.html.gz",
+        "0001-empty.html.gz",
+        "0002-dupe.html.gz",
+        "0003-b.html.gz",
+        "fetched.json",
+    ]
+    assert raw_io.read_page(raw_io.find(raw, "0001-empty.html")) == (
+        "<html><body><p>no container</p></body></html>"
+    )
+    assembled = _sitemap.assemble(raw, ledger, extract=extract)
+    assert [f.splitlines()[0] for f in assembled.fragments] == [
+        "<!-- source: https://d.test/a/ -->",
+        "<!-- source: https://d.test/b/ -->",
+    ]
     # gone (fetch error) + empty (no container) are lost; the duplicate, the page
     # that redirected off the site and the page the site did not build are not.
+    assert assembled.lost == 2
     assert (result.saved, result.lost, result.stalled) == (2, 2, False)
     assert result.first_page == _page("A")
 
@@ -212,3 +235,26 @@ def test_a_crawl_that_stops_producing_is_cut_short(tmp_path, monkeypatch):
 
     assert result.stalled is True
     assert result.saved == 1
+
+
+def test_a_crawl_of_pages_with_no_content_is_cut_short(tmp_path, monkeypatch):
+    clock = {"t": 0.0}
+    monkeypatch.setattr(_sitemap.time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(_sitemap.cfg, "CRAWL_STALL_AFTER_S", 30)
+
+    def fetch(url, **kwargs):
+        clock["t"] += 5.0
+        return url, "<html><body></body></html>"
+
+    monkeypatch.setattr(http, "fetch_text", fetch)
+
+    result = _sitemap.crawl(
+        [f"https://d.test/p{i}/" for i in range(40)],
+        tmp_path / "raw",
+        extract=lambda html, url: None,
+        in_scope=lambda u: True,
+        event="t",
+    )
+
+    assert (result.stalled, result.saved) == (True, 0)
+    assert len(_raw_ledger.read_ledger(tmp_path / "raw").pages) <= 7  # 30 s at 5 s a page

@@ -6,7 +6,7 @@ from urllib.error import HTTPError
 import pytest
 from pw_foundation.exceptions import InvalidInputError
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.patterns import _antora
 from pagespring.patterns.docs_probe import DocsProbePattern
 
@@ -134,7 +134,9 @@ def site(monkeypatch):
 
 
 def _staged(acq) -> list[str]:
-    return [p.read_text(encoding="utf-8") for p in sorted(acq.raw_dir.glob("*.html"))]
+    files = raw_io.pages(acq.raw_dir, "*.html")
+    assert all(p.suffix == ".gz" for p in files)
+    return [raw_io.read_page(p) for p in files]
 
 
 def _sources(acq) -> list[str]:

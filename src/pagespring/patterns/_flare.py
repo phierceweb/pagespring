@@ -146,9 +146,10 @@ def acquire(base: str, workdir: Path, *, slug: str, title: str | None) -> Acquir
     entries = _entries(toc_url)
     slug, title = _identity(slug, title, _name(output, toc_url, root))
     topics = list(dict.fromkeys(_page_url(root, e.path) for e in entries if e.path is not None))
-    truncated = len(topics) > _MAX_PAGES
+    cap = http.page_cap(_MAX_PAGES)
+    truncated = len(topics) > cap
     if truncated:
-        log.warning("flare.capped", found=len(topics), cap=_MAX_PAGES)
+        log.warning("flare.capped", found=len(topics), cap=cap)
 
     raw_dir = workdir / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
@@ -172,7 +173,7 @@ def acquire(base: str, workdir: Path, *, slug: str, title: str | None) -> Acquir
         raw_dir,
         key=lambda entry: _page_url(root, entry.path) if entry.path is not None else None,
         fetch=fetch,
-        max_pages=_MAX_PAGES,
+        max_pages=cap,
         event="flare",
     )
 

@@ -580,3 +580,25 @@ def test_a_line_separator_ends_a_hash_line_so_what_follows_is_read(separator):
     doc = _md_pages_ending(f"#v4 heading{separator}Product 4.0.0")
 
     assert ("Product 4.0.0", 10, 10) in repeated_edge_blocks(doc, kind="markdown")
+
+
+@pytest.mark.parametrize("end", ["\t", "\n", "\f", "\r", " ", "/", ">"])
+def test_code_hides_a_stamp_when_its_name_ends_where_a_parser_ends_it(end):
+    tag = "<pre>" if end == ">" else f"<pre{end}>"
+    doc = _html([_page(n, bottom=f"{tag}Product 4.0.0</pre>") for n in range(10)])
+
+    assert repeated_edge_blocks(doc, kind="html") == []
+
+
+@pytest.mark.parametrize("end", ["\xa0", "\x0b", "\u2003"])
+def test_a_name_ending_in_other_whitespace_is_no_code_element(end):
+    doc = _html([_page(n, bottom=f"<pre{end}>Product 4.0.0</pre>") for n in range(10)])
+
+    assert ("Product 4.0.0", 10, 10) in repeated_edge_blocks(doc, kind="html")
+
+
+@pytest.mark.parametrize("tag", ["pre", "code"])
+def test_a_name_one_letter_longer_is_no_code_element(tag):
+    doc = _html([_page(n, bottom=f"<{tag}s>Product 4.0.0</{tag}>") for n in range(10)])
+
+    assert ("Product 4.0.0", 10, 10) in repeated_edge_blocks(doc, kind="html")

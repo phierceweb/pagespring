@@ -11,13 +11,15 @@ from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
 from bs4.element import Tag
-from pw_foundation.exceptions import InvalidInputError
+from pw_foundation.exceptions import InvalidInputError, PreconditionError
 from pw_foundation.log import get_logger
 from pw_foundation.utils.hashing import content_hash
 
-from pagespring import http
+from pagespring import http, raw_io
+from pagespring.base import AcquireResult
 from pagespring.config import cfg
-from pagespring.liveness import ProgressWatchdog
+from pagespring.liveness import CrawlProgress, ProgressWatchdog
+from pagespring.patterns._raw_ledger import Fetched, Ledger, read_ledger, write_ledger
 from pagespring.patterns._site import names_a_file, raw_stem
 from pagespring.patterns._soup import parse_html
 
@@ -139,13 +141,16 @@ def crawl(
     belongs: Callable[[str], bool] | None = None,
     event: str,
 ) -> Crawl:
-    """Fetch ``urls`` in order, staging each fragment as ``raw/NNNN-<path>.html``; errors and empty
-    pages are lost, while out-of-scope redirects, rejects and repeats are skipped."""
+    """Fetch ``urls`` in order, keeping each in-scope page as fetched in ``raw/`` under a ledger for
+    ``event``; errors and empty pages count as lost, redirects off scope and rejects are skipped."""
     raw_dir.mkdir(parents=True, exist_ok=True)
     result = Crawl()
+    ledger = Ledger(strategy=event)
     hashes: set[str] = set()
     watchdog = ProgressWatchdog(stall_after_s=cfg.CRAWL_STALL_AFTER_S, now=time.monotonic)
+    progress = CrawlProgress(event)
     for i, url in enumerate(urls):
+        progress.report(staged=result.saved, lost=result.lost)
         if watchdog.stalled():
             log.warning(
                 f"{event}.stalled",
@@ -160,6 +165,7 @@ def crawl(
             final, body = http.fetch_text(url)
         except Exception as exc:
             result.lost += 1
+            ledger.fetch_lost += 1
             log.warning(f"{event}.fetch_error", url=url, error=str(exc))
             continue
         if not in_scope(final):
@@ -168,6 +174,9 @@ def crawl(
         if belongs is not None and not belongs(body):
             log.info(f"{event}.foreign_page", url=final)
             continue
+        name = f"{len(ledger.pages):04d}-{raw_stem(urlparse(final).path)}.html"
+        raw_io.write_page(raw_dir, name, body)
+        ledger.pages.append(Fetched(name, url, final))
         fragment = extract(body, final)
         if fragment is None:
             result.lost += 1
@@ -177,12 +186,61 @@ def crawl(
         if digest in hashes:
             continue
         hashes.add(digest)
-        stem = raw_stem(urlparse(final).path)
-        (raw_dir / f"{result.saved:04d}-{stem}.html").write_text(
-            f"<!-- source: {final} -->\n<section>\n{fragment}\n</section>\n", encoding="utf-8"
-        )
         if result.first_page is None:
             result.first_page = body
         result.saved += 1
         watchdog.progress()
+    write_ledger(raw_dir, ledger)
     return result
+
+
+@dataclass
+class Assembled:
+    fragments: list[str]
+    lost: int
+
+
+def assemble(
+    raw_dir: Path, ledger: Ledger, *, extract: Callable[[str, str], str | None]
+) -> Assembled:
+    """The ledger's pages extracted in order and wrapped as ``crawl`` once staged them; an empty
+    page counts as lost and a repeat is dropped."""
+    fragments: list[str] = []
+    lost = ledger.fetch_lost
+    hashes: set[str] = set()
+    for page in ledger.pages:
+        path = raw_io.find(raw_dir, page.file)
+        fragment = extract(raw_io.read_page(path), page.final) if path is not None else None
+        if fragment is None:
+            lost += 1
+            continue
+        digest = content_hash(fragment)
+        if digest in hashes:
+            continue
+        hashes.add(digest)
+        wrapped = f"<!-- source: {page.final} -->\n<section>\n{fragment}\n</section>\n"
+        # As a fragment written to raw/ and read back with read_text came out.
+        fragments.append(wrapped.replace("\r\n", "\n").replace("\r", "\n"))
+    return Assembled(fragments, lost)
+
+
+Extract = Callable[[str, str], str | None]
+
+
+def staged_fragments(acq: AcquireResult, extractors: dict[str, Extract]) -> list[str]:
+    """The fragments ``acq.raw_dir`` yields: a ledgered raw re-extracted by its strategy's entry in
+    ``extractors``, setting ``acq.pages`` and ``acq.lost``; a raw without one, as kept.
+
+    Raises:
+        PreconditionError: the ledger names a strategy ``extractors`` lacks.
+    """
+    ledger = read_ledger(acq.raw_dir)
+    if ledger is None:
+        return [raw_io.read_page(f) for f in raw_io.pages(acq.raw_dir, "*.html")]
+    if ledger.strategy not in extractors:
+        raise PreconditionError(
+            f"{acq.raw_dir} was crawled by {ledger.strategy!r}, which this pattern cannot replay"
+        )
+    assembled = assemble(acq.raw_dir, ledger, extract=extractors[ledger.strategy])
+    acq.pages, acq.lost = len(assembled.fragments), assembled.lost
+    return assembled.fragments

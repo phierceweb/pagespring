@@ -6,7 +6,8 @@ from bs4 import BeautifulSoup
 from pw_foundation.exceptions import InvalidInputError
 
 from pagespring import http
-from pagespring.patterns import _starlight
+from pagespring.base import AcquireResult
+from pagespring.patterns import _sitemap, _starlight, docs_probe
 from pagespring.patterns.docs_probe import DocsProbePattern
 
 _H = "https://docs.test"
@@ -146,11 +147,15 @@ def _serve(monkeypatch, pages, *, redirects=None, seen=None, events=None):
     )
 
 
+def _fragments(acq):
+    """The fragments normalize joins, as the crawl's raw yields them."""
+    return _sitemap.staged_fragments(
+        AcquireResult(raw_dir=acq.raw_dir, kind="html", slug="s"), docs_probe._LEDGER_EXTRACTORS
+    )
+
+
 def _sources(acq):
-    return [
-        f.read_text(encoding="utf-8").split(" -->", 1)[0].removeprefix("<!-- source: ")
-        for f in sorted(acq.raw_dir.glob("*.html"))
-    ]
+    return [f.split(" -->", 1)[0].removeprefix("<!-- source: ") for f in _fragments(acq)]
 
 
 # --- the tell ---------------------------------------------------------------
@@ -296,7 +301,7 @@ def test_a_page_keeps_its_title_and_markdown_body_and_drops_the_frame(tmp_path, 
     _serve(monkeypatch, _site())
 
     acq = _starlight.acquire(f"{_H}/guides/", tmp_path, slug="vendor", title=None)
-    staged = sorted(acq.raw_dir.glob("*.html"))[1].read_text(encoding="utf-8")
+    staged = _fragments(acq)[1]
     soup = BeautifulSoup(staged, "html.parser")
 
     assert soup.find("h1").get_text() == "guides install"
@@ -312,7 +317,7 @@ def test_a_splash_page_keeps_its_heading_and_tagline(tmp_path, monkeypatch):
     _serve(monkeypatch, _site())
 
     acq = _starlight.acquire(f"{_H}/getting-started/", tmp_path, slug="vendor", title=None)
-    home = sorted(acq.raw_dir.glob("*.html"))[0].read_text(encoding="utf-8")
+    home = _fragments(acq)[0]
     text = BeautifulSoup(home, "html.parser").get_text(" ", strip=True)
 
     assert text.startswith("home The tagline.")

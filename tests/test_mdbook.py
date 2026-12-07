@@ -8,7 +8,7 @@ from bs4 import BeautifulSoup
 from pw_foundation.exceptions import InvalidInputError
 from structlog.testing import capture_logs
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.patterns import _mdbook
 from pagespring.patterns.docs_probe import DocsProbePattern
 
@@ -108,7 +108,9 @@ def _serve(monkeypatch, pages: dict[str, str], *, missing: tuple[str, ...] = ())
 
 
 def _staged(acq) -> list[str]:
-    return [p.read_text(encoding="utf-8") for p in sorted(acq.raw_dir.glob("*.html"))]
+    files = raw_io.pages(acq.raw_dir, "*.html")
+    assert all(p.suffix == ".gz" for p in files)
+    return [raw_io.read_page(p) for p in files]
 
 
 def _headings(fragment: str) -> list[tuple[int, str]]:

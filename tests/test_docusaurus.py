@@ -1,6 +1,6 @@
 """_docusaurus — sitemap-filtered crawl with synthetic pages (no network)."""
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.patterns import _docusaurus
 
 _SITEMAP = """<?xml version="1.0" encoding="UTF-8"?>
@@ -52,9 +52,10 @@ def test_acquire_filters_versions_and_strips_chrome(tmp_path, monkeypatch):
     # Only intro + guide/setup are saved — broken/no-article are skip-and-continue.
     assert acq.pages == 2
 
-    files = sorted(acq.raw_dir.glob("*.html"))
+    files = raw_io.pages(acq.raw_dir, "*.html")
+    assert all(p.suffix == ".gz" for p in files)
     assert len(files) == 2
-    intro = files[0].read_text(encoding="utf-8")
+    intro = raw_io.read_page(files[0])
     assert "<h1>intro</h1>" in intro
     assert "source: https://ex.io/docs/intro" in intro
     # Chrome gone.
@@ -83,7 +84,9 @@ def test_a_page_without_an_article_counts_as_lost(tmp_path, monkeypatch):
 
     assert acq.lost == 2  # /broken (fetch error) + /no-article (missing container)
     assert acq.pages == 2
-    assert not any("no-article" in p.name for p in acq.raw_dir.glob("*.html"))
+    assert not any(
+        "no-article" in raw_io.logical_name(p) for p in raw_io.pages(acq.raw_dir, "*.html")
+    )
 
 
 def test_extract_drops_scripts_and_styles():
@@ -127,7 +130,7 @@ def test_a_doc_slug_that_starts_like_a_version_is_kept(tmp_path, monkeypatch):
     acq = _docusaurus.acquire("https://ex.io/docs", tmp_path, slug="ex", title=None)
 
     sources = sorted(
-        p.read_text(encoding="utf-8").splitlines()[0] for p in acq.raw_dir.glob("*.html")
+        raw_io.read_page(p).splitlines()[0] for p in raw_io.pages(acq.raw_dir, "*.html")
     )
     assert sources == [
         "<!-- source: https://ex.io/docs/1.5-release-notes/details -->",
@@ -159,9 +162,18 @@ def test_a_version_directory_is_skipped_even_when_it_mirrors_no_current_page(tmp
     acq = _docusaurus.acquire("https://ex.io/docs", tmp_path, slug="ex", title=None)
 
     sources = sorted(
-        p.read_text(encoding="utf-8").splitlines()[0] for p in acq.raw_dir.glob("*.html")
+        raw_io.read_page(p).splitlines()[0] for p in raw_io.pages(acq.raw_dir, "*.html")
     )
     assert sources == [
         "<!-- source: https://ex.io/docs/guides/install -->",
         "<!-- source: https://ex.io/docs/intro -->",
     ]
+
+
+def test_the_max_pages_setting_caps_the_crawl(tmp_path, monkeypatch):
+    monkeypatch.setattr(http, "fetch_text", _fake_fetch_text)
+    monkeypatch.setattr(http, "polite_sleep", lambda *a, **k: None)
+    monkeypatch.setenv("PAGESPRING_MAX_PAGES", "1")
+    acq = _docusaurus.acquire("https://ex.io/docs", tmp_path, slug="ex", title="Ex Docs")
+    assert (acq.pages, acq.truncated) == (1, True)
+    assert len(list(raw_io.pages(acq.raw_dir, "*.html"))) == 1

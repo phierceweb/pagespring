@@ -15,7 +15,7 @@ from pagespring.patterns._md_code import fence_closes, fence_open
 _PAGE_RE = re.compile(r"<!-- source: (.*?) -->")
 _MARKDOWN_FILES = (".md", ".mdx")
 # A block opens a line, as CommonMark's HTML block does; mid-line it is prose or a flattened sample.
-_MD_OPEN_RE = re.compile(r" {0,3}<(script|style)(?=[\s>]|$)", re.IGNORECASE | re.ASCII)
+_MD_OPEN_RE = re.compile(r" {0,3}<(script|style)(?=[ \t>]|$)", re.IGNORECASE | re.ASCII)
 # ASCII only, as a parser reads a tag name: Unicode folding takes ``ı`` for i and ``ſ`` for s.
 _HTML_OPEN_RE = re.compile(
     r"<(iframe|script|style)(?=[\t\n\f\r />])[^<>]*>", re.IGNORECASE | re.ASCII

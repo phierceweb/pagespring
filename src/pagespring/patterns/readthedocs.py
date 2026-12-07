@@ -47,6 +47,8 @@ def _subproject(path: str) -> tuple[str, str, str] | None:
 
 class ReadTheDocsPattern:
     name = "readthedocs"
+    single_fetch = False
+    opt_in = False
 
     def match(self, url: str) -> bool:
         p = urlparse(url)

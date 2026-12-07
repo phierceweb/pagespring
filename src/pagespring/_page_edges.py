@@ -10,7 +10,9 @@ from pagespring import _unrendered
 from pagespring.patterns._md_code import prose_outside_code
 
 # A code sample is not chrome, however many pages end with the same one.
-_HTML_CODE_RE = re.compile(r"<(pre|code)(?=[\s/>])[^>]*>.*?</\1\s*>", re.DOTALL | re.IGNORECASE)
+_HTML_CODE_RE = re.compile(
+    r"<(pre|code)(?=[\t\n\f\r />])[^>]*>.*?</\1\s*>", re.DOTALL | re.IGNORECASE
+)
 _HEADING_RE = re.compile(r"<h[1-6]\b.*?</h[1-6]>", re.DOTALL | re.IGNORECASE)
 _BLOCK_TAG_RE = re.compile(
     r"</?(?:p|li|div|section|article|td|th|tr|table|ul|ol|dl|dt|dd|figure|figcaption|nav|aside|"

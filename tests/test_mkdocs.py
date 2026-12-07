@@ -5,7 +5,7 @@ import json
 import pytest
 from pw_foundation.exceptions import InvalidInputError
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.patterns import _mkdocs
 
 _INDEX = {
@@ -32,12 +32,13 @@ def test_acquire_groups_sections_under_pages(tmp_path, monkeypatch):
     assert acq.title == "MkDocs"
     assert acq.pages == 2  # two distinct pages (root + guide/)
 
-    files = sorted(acq.raw_dir.glob("*.md"))
+    files = raw_io.pages(acq.raw_dir, "*.md")
+    assert all(p.suffix == ".gz" for p in files)
     assert len(files) == 2
-    root = files[0].read_text(encoding="utf-8")
+    root = raw_io.read_page(files[0])
     assert "# Home" in root and "## Install" in root
     assert "Welcome to the docs." in root and "pip install it." in root
-    guide = files[1].read_text(encoding="utf-8")
+    guide = raw_io.read_page(files[1])
     assert "# User Guide" in guide and "## Advanced" in guide
     assert "source: https://www.mkdocs.org/guide/" in guide
 
@@ -68,7 +69,7 @@ def test_acquire_uses_post_redirect_base_for_source_comments(tmp_path, monkeypat
 
     monkeypatch.setattr(http, "fetch_text", _redirecting_fetch)
     acq = _mkdocs.acquire("https://x.example.com", tmp_path, slug="x", title=None)
-    guide = sorted(acq.raw_dir.glob("*.md"))[1].read_text(encoding="utf-8")
+    guide = raw_io.read_page(raw_io.pages(acq.raw_dir, "*.md")[1])
     assert "source: https://x.example.com/en/latest/guide/" in guide
     assert "source: https://x.example.com/guide/" not in guide
 
@@ -92,7 +93,7 @@ def test_page_record_text_is_not_repeated_under_its_sections(tmp_path, monkeypat
     monkeypatch.setattr(http, "polite_sleep", lambda *a, **k: None)
 
     acq = _mkdocs.acquire("https://ex.org", tmp_path, slug="ex", title=None)
-    merged = "".join(p.read_text(encoding="utf-8") for p in sorted(acq.raw_dir.glob("*")))
+    merged = "".join(raw_io.read_page(p) for p in sorted(acq.raw_dir.glob("*")))
 
     assert "# Guide" in merged  # the page title still heads its section
     assert "## Install" in merged and "## Config" in merged
@@ -121,7 +122,7 @@ def test_page_blob_is_trimmed_when_only_a_later_section_carries_text(tmp_path, m
     monkeypatch.setattr(http, "fetch_text", lambda url, **kw: (url, index))
 
     acq = _mkdocs.acquire("https://ex.org", tmp_path, slug="ex", title=None)
-    merged = "".join(p.read_text(encoding="utf-8") for p in sorted(acq.raw_dir.glob("*")))
+    merged = "".join(raw_io.read_page(p) for p in sorted(acq.raw_dir.glob("*")))
 
     assert merged.count("Install step.") == 1, "page blob duplicated its own sections"
     assert merged.count("Config step.") == 1
@@ -143,7 +144,7 @@ def test_page_blob_kept_when_no_section_carries_text(tmp_path, monkeypatch):
     monkeypatch.setattr(http, "fetch_text", lambda url, **kw: (url, index))
 
     acq = _mkdocs.acquire("https://ex.org", tmp_path, slug="ex", title=None)
-    merged = "".join(p.read_text(encoding="utf-8") for p in sorted(acq.raw_dir.glob("*")))
+    merged = "".join(raw_io.read_page(p) for p in sorted(acq.raw_dir.glob("*")))
 
     assert "The entire page body." in merged, "dropped the only copy of the body"
 

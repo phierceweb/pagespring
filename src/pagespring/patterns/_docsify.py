@@ -11,8 +11,9 @@ from urllib.parse import urlparse
 from pw_foundation.log import get_logger
 from pw_foundation.utils.hashing import content_hash
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
+from pagespring.liveness import CrawlProgress
 from pagespring.patterns._docsify_embed import embed
 from pagespring.patterns._docsify_pages import (
     ABSENT,
@@ -98,15 +99,16 @@ def acquire(base_url: str, workdir: Path, *, slug: str, title: str | None) -> Ac
     name = option(js, "name")
     doc_title = plain(name).strip() if isinstance(name, str) else ""
 
-    listed = sidebar_pages(site, option(js, "loadSidebar"), cap=_MAX_PAGES)
+    cap = http.page_cap(_MAX_PAGES)
+    listed = sidebar_pages(site, option(js, "loadSidebar"), cap=cap)
     pages = list(listed or [])
     home = file_url("/", site)
     if all(page.url != home for page in pages):
         pages.insert(0, Page(home, doc_title or None, "/"))
-    truncated = len(pages) > _MAX_PAGES
+    truncated = len(pages) > cap
     if truncated:
-        log.warning("docsify.capped", found=len(pages), cap=_MAX_PAGES)
-        pages = pages[:_MAX_PAGES]
+        log.warning("docsify.capped", found=len(pages), cap=cap)
+        pages = pages[:cap]
 
     raw_dir = workdir / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
@@ -119,7 +121,9 @@ def acquire(base_url: str, workdir: Path, *, slug: str, title: str | None) -> Ac
     saved = 0
     lost = 0
     i = 0
+    progress = CrawlProgress("docsify")
     while i < len(pages):
+        progress.report(staged=saved, lost=lost)
         pos, (url, label, route) = i, (pages[i].url, pages[i].label, pages[i].route)
         i += 1
         http.polite_sleep()
@@ -142,14 +146,12 @@ def acquire(base_url: str, workdir: Path, *, slug: str, title: str | None) -> Ac
         staged.add(digest)
         stem = raw_stem(urlparse(url).path.removesuffix(site.ext))
         body = _titled(_rewrite(embed(md, route, site, loaded), route, site), label)
-        (raw_dir / f"{pos:04d}-{stem}.md").write_text(
-            f"<!-- source: {url} -->\n\n{body}\n", encoding="utf-8"
-        )
+        raw_io.write_page(raw_dir, f"{pos:04d}-{stem}.md", f"<!-- source: {url} -->\n\n{body}\n")
         saved += 1
         found = [p for p in linked_pages(md, route, site, dirs) if p.url not in known]
-        if len(pages) + len(found) > _MAX_PAGES:
+        if len(pages) + len(found) > cap:
             truncated = True
-            found = found[: max(_MAX_PAGES - len(pages), 0)]
+            found = found[: max(cap - len(pages), 0)]
         known.update(p.url for p in found)
         unlisted.update(p.url for p in found)
         pages[i:i] = found

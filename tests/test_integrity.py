@@ -367,6 +367,8 @@ def test_damage_after_a_killed_pass_is_still_refused(tmp_path, images_served, da
 
 class _RemoteImagesPattern:
     name = "fake"
+    single_fetch = False
+    opt_in = False
 
     def match(self, url):
         return True

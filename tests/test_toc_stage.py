@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.patterns._toc_stage import Section, TopicLost, stage_toc
 
 
@@ -30,7 +30,7 @@ def _stage(tmp_path, items, bodies, max_pages=100):
     staged = stage_toc(
         items, tmp_path, key=lambda i: i.page, fetch=fetch, max_pages=max_pages, event="t"
     )
-    return staged, [p.read_text(encoding="utf-8") for p in sorted(tmp_path.glob("*.html"))]
+    return staged, [raw_io.read_page(p) for p in raw_io.pages(tmp_path, "*.html")]
 
 
 def test_sections_are_staged_in_order_under_the_headings_above_them(tmp_path):

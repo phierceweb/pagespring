@@ -1,6 +1,7 @@
 """Ingest orchestration with a mocked pattern; an autouse fixture stages into a tmp dir."""
 
 import hashlib
+import os
 import pathlib
 import re
 import urllib.error
@@ -21,6 +22,8 @@ def _incoming_in_tmp(tmp_path, monkeypatch):
 
 class _FakePattern:
     name = "fake"
+    single_fetch = False
+    opt_in = False
 
     def match(self, url):
         return True
@@ -2264,3 +2267,18 @@ def test_renormalize_restoring_a_damaged_file_keeps_the_image_cache(tmp_path, mo
 
     assert res["changed"] is True
     assert (slug_dir / "images" / "a.png").read_bytes() == b"\x89PNG\r\n\x1a\ncached"
+
+
+def test_a_bundled_file_of_the_same_size_and_time_but_other_bytes_is_not_staged(tmp_path):
+    clean = tmp_path / "work" / "m.html"
+    (clean.parent / "images").mkdir(parents=True)
+    (tmp_path / "inc" / "images").mkdir(parents=True)
+    new, old = clean.parent / "images" / "a.png", tmp_path / "inc" / "images" / "a.png"
+    new.write_bytes(b"AAAA")
+    old.write_bytes(b"BBBB")
+    os.utime(new, (1_000_000, 1_000_000))
+    os.utime(old, (1_000_000, 1_000_000))
+
+    assert _staging._bundle_staged(clean, tmp_path / "inc") is False
+    old.write_bytes(b"AAAA")
+    assert _staging._bundle_staged(clean, tmp_path / "inc") is True

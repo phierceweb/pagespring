@@ -121,9 +121,10 @@ def acquire(base: str, workdir: Path, *, slug: str, title: str | None) -> Acquir
     entries = _toc_entries(raw, instance)
     slug, title = _identity(instance, slug, title)
     topics = list(dict.fromkeys(e.url for e in entries if e.url is not None))
-    truncated = len(topics) > _MAX_PAGES
+    cap = http.page_cap(_MAX_PAGES)
+    truncated = len(topics) > cap
     if truncated:
-        log.warning("writerside.capped", found=len(topics), cap=_MAX_PAGES)
+        log.warning("writerside.capped", found=len(topics), cap=cap)
 
     raw_dir = workdir / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
@@ -152,7 +153,7 @@ def acquire(base: str, workdir: Path, *, slug: str, title: str | None) -> Acquir
         raw_dir,
         key=lambda entry: entry.url,
         fetch=fetch,
-        max_pages=_MAX_PAGES,
+        max_pages=cap,
         event="writerside",
     )
 

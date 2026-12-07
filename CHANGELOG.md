@@ -4,6 +4,49 @@ All notable changes to **pagespring** are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/); the project aims to follow
 semantic versioning.
 
+## [0.25.0] — 2026-12-06
+
+### Added
+
+- **`PAGESPRING_MAX_PAGES`** lowers a crawl's page cap, for a trial ingest; a crawl the cap cuts
+  short is marked `truncated`.
+- **`PAGESPRING_CRAWL_DELAY_S`** sets the pause between crawl requests (default 0.25 s).
+- **A long crawl logs `crawl.progress`** at most once every 30 seconds: pages staged and lost, seconds
+  elapsed.
+- **`pagespring compact-raw <slug>... | --all`** gzips the plain page text in kept `raw/` directories
+  in place; the deliverable and manifest are untouched.
+
+### Changed
+
+- **Requires pw-core 1.1** (`pw-core[cli]~=1.1.0`). Its image matcher skips some refs 1.0 took, such as an
+  `<img>` tag with a long run of attributes before `src=`. `localize` can leave such a ref remote, and `audit`
+  can count it as `image_ref_declined`.
+- **A `sitemap.xml` crawl, a Starlight crawl and an OpenStax crawl keep each page as fetched** in `raw/`, listed in
+  `raw/fetched.json`, so `renormalize` re-extracts them; a raw kept by an earlier version re-joins its
+  fragments as before. `renormalize` exits 2 on a kept `raw/fetched.json` it refuses.
+- **Kept `raw/` page text is gzipped** (`.html.gz`, `.md.gz`, `.mdx.gz`); a raw kept plain by an earlier
+  version still renormalizes.
+- **Manifest schema 9**: `route`, the strategy or hand-off `docs_probe` took, and `normalized_by`,
+  the version whose `normalize` last ran over the slug (set at ingest and by `renormalize`). `status`
+  shows a route as `docs_probe/<route>`.
+- **`broken_image_ref`'s advice** no longer suggests a re-ingest restores a file the source lacks.
+
+### Fixed
+
+- **OpenStax iframes are staged empty**: the comment inside an embed's iframe was staged as text. A book
+  staged by an earlier version gains this at its next ingest, not by `renormalize`.
+- **A Paligo box label gains a colon** only when its text ends in a letter, digit or closing bracket
+  and holds no ASCII or full-width colon; a title with no text leaves only its anchors.
+- **A Paligo box label keeps its heading's `lang` and `dir`**, and an empty `id` inside the title
+  no longer becomes an anchor. Both Paligo fixes reach a manual staged by an earlier version at its next
+  ingest, not by `renormalize`.
+- **`audit` reads an opening tag's name as ended** where an HTML parser ends it (`repeated_edge_block`'s
+  code) and where CommonMark ends a script or style block's name (`unrendered_text`).
+- **A Salesforce page whose Aura bootstrap does not hold a JSON object** exits 2 with a message, not
+  a traceback.
+- **A NUL byte in a markdown page** no longer lets the code-span hiding swap in a span's text.
+- **The quick-start URL routes**: README and usage.md ingest mdBook's own documentation.
+
 ## [0.24.0] — 2026-12-05
 
 ### Added

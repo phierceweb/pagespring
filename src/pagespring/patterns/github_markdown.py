@@ -12,8 +12,9 @@ from pw_foundation.log import get_logger
 from pw_foundation.utils.hashing import content_hash
 from pw_foundation.utils.slugify import slugify
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
+from pagespring.liveness import CrawlProgress
 from pagespring.patterns._gitbook import lead_with_front_matter_title
 from pagespring.patterns._md_code import outside_code
 from pagespring.patterns._mdx import mdx_to_markdown
@@ -141,14 +142,17 @@ def _resolve_images(md: str, source_url: str) -> str:
 
 
 def _page_markdown(page: Path) -> str:
-    text = page.read_text(encoding="utf-8")
-    md = lead_with_front_matter_title(mdx_to_markdown(text) if page.suffix == ".mdx" else text)
+    text = raw_io.read_page(page)
+    mdx = raw_io.logical_name(page).endswith(".mdx")
+    md = lead_with_front_matter_title(mdx_to_markdown(text) if mdx else text)
     source = _SOURCE_RE.search(text)
     return _resolve_images(md, source.group(1)) if source else md
 
 
 class GitHubMarkdownPattern:
     name = "github_markdown"
+    single_fetch = False
+    opt_in = False
 
     def match(self, url: str) -> bool:
         p = urlparse(url)
@@ -168,17 +172,20 @@ class GitHubMarkdownPattern:
         branch = branch or _default_branch(owner, repo)
         md, tree_truncated = _list_md(owner, repo, branch, subdir)
         order = _ordered_content(md)
-        truncated = len(order) > _MAX_FILES or tree_truncated
-        if len(order) > _MAX_FILES:
-            log.warning("github_markdown.capped", found=len(order), cap=_MAX_FILES)
-            order = order[:_MAX_FILES]
+        cap = http.page_cap(_MAX_FILES)
+        truncated = len(order) > cap or tree_truncated
+        if len(order) > cap:
+            log.warning("github_markdown.capped", found=len(order), cap=cap)
+            order = order[:cap]
 
         raw_dir = workdir / "raw"
         raw_dir.mkdir(parents=True, exist_ok=True)
         saved = 0
         lost = 0
         staged: dict[str, str] = {}
+        progress = CrawlProgress("github_markdown")
         for i, path in enumerate(order):
+            progress.report(staged=saved, lost=lost)
             try:
                 _f, body = http.fetch_text(md[path])
             except Exception as exc:
@@ -190,8 +197,10 @@ class GitHubMarkdownPattern:
                 else:
                     # Any case of the extension is listed; normalize matches a lowercase one.
                     base, _dot, ext = path.rpartition(".")
-                    (raw_dir / f"{i:04d}-{raw_stem(base)}.{ext.lower()}").write_text(
-                        f"<!-- source: {md[path]} -->\n\n{body}\n", encoding="utf-8"
+                    raw_io.write_page(
+                        raw_dir,
+                        f"{i:04d}-{raw_stem(base)}.{ext.lower()}",
+                        f"<!-- source: {md[path]} -->\n\n{body}\n",
                     )
                     saved += 1
             http.polite_sleep()
@@ -220,7 +229,8 @@ class GitHubMarkdownPattern:
         )
 
     def normalize(self, acq: AcquireResult, workdir: Path) -> Path:
-        pages = sorted(p for p in acq.raw_dir.iterdir() if p.suffix in _EXTENSIONS)
+        found = [p for ext in _EXTENSIONS for p in raw_io.pages(acq.raw_dir, f"*{ext}")]
+        pages = sorted(found, key=raw_io.logical_name)
         parts = [_page_markdown(p) for p in pages]
         out = workdir / f"{acq.slug}.md"
         out.write_text("\n\n---\n\n".join(parts), encoding="utf-8")

@@ -914,3 +914,18 @@ def test_a_name_that_folds_only_outside_ascii_is_audited_without_error(tmp_path)
     )
 
     assert audit.audit_slug("fakeapp") == []
+
+
+def test_markdown_image_syntax_in_an_html_deliverable_is_a_remote_ref_not_a_local_one(tmp_path):
+    """The remote checks follow the localizer, which fetches ``![](https://…)`` in html; a local
+    ``![](images/…)`` there is text, so a missing file behind it is no ``broken_image_ref``."""
+    body = (
+        "<html><body><h1>T</h1><h2>S</h2>"
+        "<p>![b](https://x/b.png) and ![gone](images/missing.png)</p></body></html>"
+    )
+    d = _stage(tmp_path, body=body, kind="html", images=0)
+    (d / "images").mkdir()
+
+    checks = [c for c, _l in _checks(audit.audit_slug("fakeapp"))]
+    assert "localize_incomplete" in checks
+    assert "broken_image_ref" not in checks

@@ -11,8 +11,9 @@ from pw_foundation.exceptions import ClientError, InvalidInputError
 from pw_foundation.log import get_logger
 from pw_foundation.utils.hashing import content_hash
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
+from pagespring.liveness import CrawlProgress
 from pagespring.patterns._hugo_page import (
     extract,
     is_empty,
@@ -150,12 +151,13 @@ def acquire(base_url: str, workdir: Path, *, slug: str, title: str | None) -> Ac
         if _is_content_page(url, base, roots | {base}):
             unique.setdefault(page_key(url), url)
     pages = list(unique.values())
-    truncated = child_failed or len(pages) > _MAX_PAGES
+    cap = http.page_cap(_MAX_PAGES)
+    truncated = child_failed or len(pages) > cap
     fetched: dict[str, tuple[str, str]] = {}
-    if len(pages) > _MAX_PAGES:
-        log.warning("hugo.capped", found=len(pages), cap=_MAX_PAGES)
+    if len(pages) > cap:
+        log.warning("hugo.capped", found=len(pages), cap=cap)
         probes = [base_url, *pages[:_SIDEBAR_PROBES]]
-        pages = reading_order(pages, _fullest_sidebar(probes, set(unique), fetched))[:_MAX_PAGES]
+        pages = reading_order(pages, _fullest_sidebar(probes, set(unique), fetched))[:cap]
     keys = {page_key(u) for u in pages}
 
     raw_dir = workdir / "raw"
@@ -167,7 +169,9 @@ def acquire(base_url: str, workdir: Path, *, slug: str, title: str | None) -> Ac
     order: list[str] = []
     listed = 0
     lost = 0
+    progress = CrawlProgress("hugo")
     for i, page in enumerate(pages):
+        progress.report(staged=len(digests), lost=lost)
         prefetched = fetched.pop(page_key(page), None)
         try:
             final, body = prefetched or http.fetch_text(page)
@@ -200,11 +204,11 @@ def acquire(base_url: str, workdir: Path, *, slug: str, title: str | None) -> Ac
             log.info("hugo.duplicate_page", url=page)
             continue
         digests.add(digest)
-        crawled = raw_dir / f"crawl-{i:04d}.html"
-        crawled.write_text(
-            f"<!-- source: {page} -->\n<section>\n{fragment}\n</section>\n", encoding="utf-8"
+        staged[page] = raw_io.write_page(
+            raw_dir,
+            f"crawl-{i:04d}.html",
+            f"<!-- source: {page} -->\n<section>\n{fragment}\n</section>\n",
         )
-        staged[page] = crawled
         if entries := listed_pages(fragment, final):
             listings[page] = entries
 
@@ -215,7 +219,9 @@ def acquire(base_url: str, workdir: Path, *, slug: str, title: str | None) -> Ac
 
     for n, page in enumerate(reading_order(list(staged), order)):
         stem = raw_stem(urlparse(page).path.removesuffix(".html"))
-        staged[page].rename(raw_dir / f"{n:04d}-{stem}.html")
+        crawled = staged[page]
+        compressed = crawled.name.removeprefix(raw_io.logical_name(crawled))
+        crawled.rename(raw_dir / f"{n:04d}-{stem}.html{compressed}")
 
     log.info(
         "hugo.acquire",

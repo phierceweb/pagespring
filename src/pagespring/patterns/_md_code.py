@@ -38,8 +38,8 @@ def fence_closes(line: str, fence: str) -> bool:
 
 
 def _code_spans(text: str) -> list[tuple[int, int]]:
-    """Inline code spans, read left to right: a backtick run, less a first backtick a backslash
-    escapes, opens one when the next run of that length comes before a blank line; else it is text."""
+    """Inline code spans, read left to right: a backtick run opens one when the next run of the same
+    length comes before a blank line, else it is text; a backslash escapes a run's first backtick."""
     starts: dict[int, list[int]] = {}
     for run in _RUN_RE.finditer(text):
         starts.setdefault(len(run[0]), []).append(run.start())
@@ -107,12 +107,21 @@ def outside_code(md: str, rewrite: Callable[[str], str]) -> str:
         prose.clear()
         spans: list[str] = []
         hidden: list[str] = []
+
+        def hide(code: str) -> str:
+            spans.append(code)
+            return f"\0{len(spans) - 1}\0"
+
+        def unhidden(segment: str) -> str:
+            # A source NUL is hidden too, so every NUL ``show`` reads delimits a placeholder.
+            parts = segment.split("\0")
+            return parts[0] + "".join(hide("\0") + part for part in parts[1:])
+
         pos = 0
         for start, end in _code_spans(text):
-            hidden.append(f"{text[pos:start]}\0{len(spans)}\0")
-            spans.append(text[start:end])
+            hidden.append(unhidden(text[pos:start]) + hide(text[start:end]))
             pos = end
-        hidden.append(text[pos:])
+        hidden.append(unhidden(text[pos:]))
 
         def show(m: re.Match[str]) -> str:
             i = int(m.group(1))

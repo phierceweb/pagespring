@@ -9,7 +9,7 @@ import pytest
 from pw_foundation.exceptions import ClientError
 from test_aura import shell
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.patterns import salesforce_knowledge
 from pagespring.patterns.salesforce_knowledge import SalesforceKnowledgePattern
 from pagespring.registry import classify
@@ -79,7 +79,9 @@ def site(monkeypatch):
 
 
 def _staged(acq) -> str:
-    return "".join(p.read_text(encoding="utf-8") for p in sorted(acq.raw_dir.glob("*.html")))
+    files = raw_io.pages(acq.raw_dir, "*.html")
+    assert all(p.suffix == ".gz" for p in files)
+    return "".join(raw_io.read_page(p) for p in files)
 
 
 def _block(url_name: str, title: str, body: str) -> dict:
@@ -141,6 +143,14 @@ class TestTopic:
         site({f"ka0{i}": _block(f"A{i}", f"T{i}", "<p>x</p>") for i in range(5)})
         acq = SalesforceKnowledgePattern().acquire(TOPIC_URL, tmp_path)
         assert (acq.pages, acq.truncated) == (3, True)
+
+    def test_max_pages_caps_a_topic_shorter_than_one_listing_page(
+        self, site, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("PAGESPRING_MAX_PAGES", "2")
+        site({f"ka0{i}": _block(f"A{i}", f"T{i}", "<p>x</p>") for i in range(5)})
+        acq = SalesforceKnowledgePattern().acquire(TOPIC_URL, tmp_path)
+        assert (acq.pages, acq.truncated) == (2, True)
 
     def test_slug_is_vendor_plus_topic_without_repeating_the_vendor(self, site, tmp_path):
         site({"ka01": _block("A", "A", "<p>x</p>")})

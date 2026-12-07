@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import filecmp
 import shutil
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -48,7 +49,7 @@ def _bundle_staged(clean: Path, incoming_dir: Path) -> bool:
     if not bundle.is_dir():
         return True
     return all(
-        (staged / src.name).is_file() and (staged / src.name).read_bytes() == src.read_bytes()
+        (staged / src.name).is_file() and filecmp.cmp(src, staged / src.name, shallow=False)
         for src in bundle.iterdir()
         if src.is_file()
     )

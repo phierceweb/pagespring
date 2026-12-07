@@ -30,6 +30,8 @@ _MD_COUNTED = [
     ("<script>\nconst s = 1;\n```\n</script>\n\n```\n<script>keep</script>\n```\n", (1, 18)),
     ("```\ncode\n```\n<script>x</script>\nb\n", (1, 1)),
     ("<scripted>\nkeep\n</scripted>\n<script>x</script>\nb\n", (1, 1)),
+    ('<script\tsrc="x.js">x</script>\nb\n', (1, 1)),
+    ('<style media="print">\na{}\n</style>\nb\n', (1, 5)),
 ]
 _MD_IDS = [
     "body",
@@ -49,6 +51,8 @@ _MD_IDS = [
     "fence-line-in-the-body",
     "after-a-closed-fence",
     "after-a-longer-name",
+    "tab-after-the-name",
+    "space-after-the-name",
 ]
 
 
@@ -66,9 +70,13 @@ def test_a_markdown_script_or_style_block_is_counted(md, counted):
         "Use <script> var a; </script> here.\n",
         "<script>\nx\n\nb\n",
         "<scripted>\nx\n</scripted>\n",
+        "<scripts>\nx\n</script>\n",
+        "<styles>\nx\n</style>\n",
         "<script-x>\ny\n</script-x>\n",
         "<script <b>x</b></script>\n",
         'a\n<iframe src="u">x</iframe>\n',
+        "<script\x0b>\nx\n</script>\n",
+        "<style\f>\nx\n</style>\n",
     ],
     ids=[
         "four-spaces",
@@ -77,9 +85,13 @@ def test_a_markdown_script_or_style_block_is_counted(md, counted):
         "mid-line",
         "unclosed",
         "longer-name",
+        "script-one-letter-longer",
+        "style-one-letter-longer",
         "hyphenated-name",
         "tag-never-ends",
         "iframe",
+        "vertical-tab-after-the-name",
+        "form-feed-after-the-name",
     ],
 )
 def test_markdown_that_is_not_a_script_or_style_block_is_not_counted(md):

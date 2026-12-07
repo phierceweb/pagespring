@@ -4,8 +4,13 @@ outside it, root-relative images (mocked fetch)."""
 import json
 import urllib.error
 
-from pagespring import http
+import pytest
+from bs4 import BeautifulSoup
+from pw_foundation.exceptions import PreconditionError
+
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
+from pagespring.patterns import _raw_ledger, openstax
 from pagespring.patterns._openstax_toc import TREE_NAME
 from pagespring.patterns.openstax import OpenStaxPattern
 
@@ -278,10 +283,10 @@ def test_acquire_keeps_the_book_tree_from_the_pages(tmp_path, monkeypatch):
 
     acq = p.acquire(_BASE, tmp_path)
     assert json.loads((acq.raw_dir / TREE_NAME).read_text(encoding="utf-8")) == _TREE
-    assert sorted(f.name for f in acq.raw_dir.glob("*.html")) == [
-        "0000.html",
-        "0001.html",
-        "0002.html",
+    assert sorted(f.name for f in raw_io.pages(acq.raw_dir, "*.html")) == [
+        "0000.html.gz",
+        "0001.html.gz",
+        "0002.html.gz",
     ]
 
     html = p.normalize(acq, tmp_path).read_text(encoding="utf-8")
@@ -528,3 +533,124 @@ def test_a_tree_holding_a_lone_surrogate_is_crawled_without_one(tmp_path, monkey
     assert acq.pages == 3
     assert not (acq.raw_dir / TREE_NAME).exists()
     assert [event for event, _ in spy.warnings] == ["openstax.book_tree_missing"]
+
+
+def _page_with(body: str) -> BeautifulSoup:
+    return BeautifulSoup(
+        f'<main class="page-content"><div data-type="page">{body}</div></main>', "html.parser"
+    )
+
+
+def test_an_iframe_is_emptied_and_keeps_its_attributes():
+    out = openstax._extract(
+        _page_with(
+            '<p>Watch.</p><iframe src="https://e.example/v" width="560"><!-- no-selfclose --></iframe>'
+        ),
+        "https://openstax.org/books/b/pages/1",
+    )
+    assert '<iframe src="https://e.example/v" width="560"></iframe>' in out
+    assert "no-selfclose" not in out
+
+
+def test_an_iframe_with_element_children_is_emptied_too():
+    out = openstax._extract(
+        _page_with('<iframe src="x"><p>fallback</p><b>text</b></iframe><p>After.</p>'),
+        "https://openstax.org/books/b/pages/1",
+    )
+    assert '<iframe src="x"></iframe>' in out and "fallback" not in out and "After." in out
+
+
+def test_a_page_without_an_iframe_is_unchanged():
+    body = '<p>Text <a href="/x">link</a></p><img src="/i.png"/>'
+    out = openstax._extract(_page_with(body), "https://openstax.org/books/b/pages/1")
+    assert (
+        out
+        == '<p>Text <a href="https://openstax.org/x">link</a></p><img src="https://openstax.org/i.png"/>'
+    )
+
+
+# --- as-fetched raw and its replay ------------------------------------------
+
+
+def _ingest(tmp_path, monkeypatch, table, *, landed=lambda url: url):
+    monkeypatch.setattr(http, "fetch_text", lambda url, **kw: (landed(url), table[url]))
+    monkeypatch.setattr(http, "polite_sleep", lambda *a, **k: None)
+    p = OpenStaxPattern()
+    acq = p.acquire(_BASE, tmp_path / "w1")
+    return p, acq, p.normalize(acq, tmp_path / "w1").read_bytes().decode("utf-8")
+
+
+def test_each_page_is_kept_as_fetched_with_a_ledger(tmp_path, monkeypatch):
+    table = dict(_TABLE)
+    table[f"{_PAGES}/1-introduction"] = _shell(
+        prev="preface", nxt="1-1-overview-of-anatomy-and-physiology"
+    )
+
+    _p, acq, _html = _ingest(tmp_path, monkeypatch, table)
+
+    ledger = _raw_ledger.read_ledger(acq.raw_dir)
+    assert (ledger.strategy, ledger.fetch_lost) == ("openstax", 0)
+    assert [(f.file, f.url) for f in ledger.pages] == [
+        ("0000.html", f"{_PAGES}/preface"),
+        ("0001.html", f"{_PAGES}/1-introduction"),
+        ("0002.html", f"{_PAGES}/1-1-overview-of-anatomy-and-physiology"),
+    ]
+    for page in ledger.pages:
+        assert raw_io.read_page(raw_io.find(acq.raw_dir, page.file)) == table[page.url]
+
+
+def test_a_replay_reproduces_the_ingest(tmp_path, monkeypatch):
+    table = {url: _with_state(page, _TREE) for url, page in _TABLE.items()}
+    table[f"{_PAGES}/1-introduction"] = _with_state(
+        _shell(prev="preface", nxt="1-1-overview-of-anatomy-and-physiology"), _TREE
+    )
+    table[f"{_PAGES}/preface"] = table[f"{_PAGES}/preface"].replace(
+        "Welcome to", '<a href="1-introduction">Line</a>&#13;\nWelcome to'
+    )
+    p, acq, html = _ingest(tmp_path, monkeypatch, table, landed=lambda url: f"{url}/landed")
+    replayed = AcquireResult(
+        raw_dir=acq.raw_dir, kind="html", slug=acq.slug, title=acq.title, pages=None
+    )
+    (tmp_path / "w2").mkdir()
+
+    assert p.normalize(replayed, tmp_path / "w2").read_bytes().decode("utf-8") == html
+    assert (replayed.pages, replayed.lost) == (acq.pages, acq.lost) == (2, 1)
+    # As a fragment staged at acquire was: sourced to the chain's URL, line endings translated.
+    assert f"<!-- source: {_PAGES}/preface -->" in html and "landed" not in html
+    assert f'<a href="{_PAGES}/1-introduction">Line</a>\nWelcome to' in html
+    assert "\r" not in html
+
+
+def test_a_replay_applies_the_current_extractor(tmp_path, monkeypatch):
+    frame = '<iframe src="https://e.test/x"><!-- no-selfclose --></iframe>'
+    table = dict(_TABLE)
+    table[f"{_PAGES}/preface"] = _page(
+        "Preface", prev=None, nxt="1-introduction", body=f"<p>Welcome.</p>{frame}"
+    )
+    current = openstax._extract
+
+    def before_the_fix(soup, page_url):
+        for f in soup.find_all("iframe"):
+            f.clear = lambda: None
+        return current(soup, page_url)
+
+    monkeypatch.setattr(openstax, "_extract", before_the_fix)
+    p, acq, html = _ingest(tmp_path, monkeypatch, table)
+    assert "&lt;!-- no-selfclose --&gt;" in html
+    monkeypatch.setattr(openstax, "_extract", current)
+    monkeypatch.setattr(http, "fetch_text", None)
+    (tmp_path / "w2").mkdir()
+
+    replayed = p.normalize(acq, tmp_path / "w2").read_text(encoding="utf-8")
+
+    assert '<iframe src="https://e.test/x"></iframe>' in replayed
+    assert "no-selfclose" not in replayed
+
+
+def test_a_ledger_from_another_crawler_raises(tmp_path):
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    _raw_ledger.write_ledger(raw, _raw_ledger.Ledger("starlight"))
+
+    with pytest.raises(PreconditionError, match="crawled by 'starlight'"):
+        OpenStaxPattern().normalize(AcquireResult(raw_dir=raw, kind="html", slug="b"), tmp_path)

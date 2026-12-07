@@ -3,7 +3,7 @@
 import pytest
 from pw_foundation.exceptions import InvalidInputError
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.patterns.adobe_helpx import AdobeHelpxPattern
 
 ENTRY = "https://helpx.adobe.com/illustrator/user-guide.html"
@@ -77,7 +77,9 @@ def test_toc_sidebar_is_stripped_from_the_content(tmp_path, monkeypatch):
     monkeypatch.setattr(http, "fetch_text", _fetch())
 
     acq = AdobeHelpxPattern().acquire(ENTRY, tmp_path)
-    joined = "\n".join(p.read_text(encoding="utf-8") for p in sorted(acq.raw_dir.glob("*.html")))
+    files = raw_io.pages(acq.raw_dir, "*.html")
+    assert all(p.suffix == ".gz" for p in files)
+    joined = "\n".join(raw_io.read_page(p) for p in files)
 
     assert "Arrange panels to suit your workflow." in joined
     assert "tocList" not in joined
@@ -89,7 +91,7 @@ def test_absolutizes_asset_refs(tmp_path, monkeypatch):
     monkeypatch.setattr(http, "fetch_text", _fetch())
 
     acq = AdobeHelpxPattern().acquire(ENTRY, tmp_path)
-    joined = "\n".join(p.read_text(encoding="utf-8") for p in sorted(acq.raw_dir.glob("*.html")))
+    joined = "\n".join(raw_io.read_page(p) for p in raw_io.pages(acq.raw_dir, "*.html"))
 
     assert "https://helpx.adobe.com/content/dam/help/ill/workspace.png" in joined
 
@@ -118,7 +120,7 @@ def test_a_topic_that_fails_to_fetch_counts_as_lost(tmp_path, monkeypatch):
 
     assert acq.lost == 1
     assert acq.pages == 1
-    assert not any("tools" in p.name for p in acq.raw_dir.glob("*.html"))
+    assert not any("tools" in raw_io.logical_name(p) for p in raw_io.pages(acq.raw_dir, "*.html"))
 
 
 def test_a_topic_without_main_counts_as_lost(tmp_path, monkeypatch):
@@ -138,7 +140,7 @@ def test_a_topic_without_main_counts_as_lost(tmp_path, monkeypatch):
 
     assert acq.lost == 1
     assert acq.pages == 1
-    assert not any("tools" in p.name for p in acq.raw_dir.glob("*.html"))
+    assert not any("tools" in raw_io.logical_name(p) for p in raw_io.pages(acq.raw_dir, "*.html"))
 
 
 def test_normalize_merges_pages(tmp_path, monkeypatch):
@@ -167,7 +169,7 @@ def test_inline_script_and_style_are_dropped(tmp_path, monkeypatch):
     monkeypatch.setattr(http, "fetch_text", fetch)
 
     acq = AdobeHelpxPattern().acquire(ENTRY, tmp_path)
-    joined = "\n".join(p.read_text(encoding="utf-8") for p in sorted(acq.raw_dir.glob("*.html")))
+    joined = "\n".join(raw_io.read_page(p) for p in raw_io.pages(acq.raw_dir, "*.html"))
 
     assert "Arrange panels to suit your workflow." in joined
     assert "dexter-Foo" not in joined

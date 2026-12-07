@@ -12,7 +12,7 @@ from urllib.parse import urljoin, urlparse
 from pw_foundation.exceptions import InvalidInputError
 from pw_foundation.log import get_logger
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
 from pagespring.patterns._site import names_a_file
 from pagespring.patterns._soup import parse_html
@@ -119,8 +119,8 @@ def acquire(base_url: str, workdir: Path, *, slug: str, title: str | None) -> Ac
         if not page_md:
             continue
         stem = path.strip("/").replace("/", "-") or "index"
-        (raw_dir / f"{i:04d}-{stem}.md").write_text(
-            f"<!-- source: {final_base}/{path} -->\n\n{page_md}\n", encoding="utf-8"
+        raw_io.write_page(
+            raw_dir, f"{i:04d}-{stem}.md", f"<!-- source: {final_base}/{path} -->\n\n{page_md}\n"
         )
         saved += 1
     log.info("mkdocs.acquire", base=final_base, pages=saved, slug=slug)

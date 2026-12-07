@@ -12,8 +12,9 @@ from pw_foundation.exceptions import InvalidInputError
 from pw_foundation.log import get_logger
 from pw_foundation.utils.slugify import slugify
 
-from pagespring import http
+from pagespring import http, raw_io
 from pagespring.base import AcquireResult
+from pagespring.liveness import CrawlProgress
 from pagespring.patterns._site import (
     absolutize_refs,
     flatten_responsive_images,
@@ -102,16 +103,19 @@ def acquire(url: str, workdir: Path, *, slug: str, title: str | None) -> Acquire
     ids = _topic_ids(toc_js)
     if not ids:
         raise InvalidInputError(f"{toc_url} lists no topics — not a ClickHelp TOC?")
-    truncated = len(ids) > _MAX_TOPICS
+    cap = http.page_cap(_MAX_TOPICS)
+    truncated = len(ids) > cap
     if truncated:
-        log.warning("clickhelp.capped", found=len(ids), cap=_MAX_TOPICS)
-        ids = ids[:_MAX_TOPICS]
+        log.warning("clickhelp.capped", found=len(ids), cap=cap)
+        ids = ids[:cap]
 
     raw_dir = workdir / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
     saved = 0
     lost = 0
+    progress = CrawlProgress("clickhelp")
     for i, tid in enumerate(ids):
+        progress.report(staged=saved, lost=lost)
         page_url = f"{root}/HTML/{tid}.html"
         try:
             final, body = http.fetch_text(page_url)
@@ -129,8 +133,10 @@ def acquire(url: str, workdir: Path, *, slug: str, title: str | None) -> Acquire
         # tid is remote-controlled (toc_nav.js); flatten only here — the URL above
         # needs it verbatim.
         stem = tid.strip("/").replace("/", "-") or "topic"
-        (raw_dir / f"{i:04d}-{stem}.html").write_text(
-            f"<!-- source: {page_url} -->\n<section>\n{fragment}\n</section>\n", encoding="utf-8"
+        raw_io.write_page(
+            raw_dir,
+            f"{i:04d}-{stem}.html",
+            f"<!-- source: {page_url} -->\n<section>\n{fragment}\n</section>\n",
         )
         saved += 1
         http.polite_sleep()
