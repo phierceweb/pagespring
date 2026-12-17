@@ -1,10 +1,14 @@
-# pagespring
+# <img src="https://raw.githubusercontent.com/phierceweb/pagespring/main/.github/images/icon.png" alt="" width="32" height="32" align="absmiddle"> pagespring
 
 [![PyPI](https://img.shields.io/pypi/v/pagespring)](https://pypi.org/project/pagespring/) · [Project page](https://phierceweb.com/projects/pagespring/)
 
 Acquire and normalize online documentation into clean, convertible source
 files — the **acquisition front-end to
 [pagespeak](https://github.com/phierceweb/pagespeak)**.
+
+![Two web pages of a physics textbook with the site's menus and search box, beside the same text running on in one plain HTML file under the heading 20 Magnetism.](https://raw.githubusercontent.com/phierceweb/pagespring/main/.github/images/pages-to-one-file.jpg)
+
+<sub>Two of the 328 web pages of OpenStax *Physics*, and the same stretch of the one file pagespring made from all of them. [*Physics*](https://openstax.org/books/physics/pages/1-introduction) by Paul Peter Urone and Roger Hinrichs, OpenStax, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), shown as cropped screenshots. Photo: Senior Airman Joshua Strang, U.S. Air Force.</sub>
 
 Point it at a manual's URL. A *pattern* recognizes the source type, *acquires*
 the raw pages (stdlib `urllib`), and *normalizes* them into ONE clean
