@@ -3,7 +3,6 @@ under its directory, each reduced to main content. Every locale it lists is stag
 
 from __future__ import annotations
 
-import html
 import re
 from pathlib import Path
 from urllib.parse import urlparse
@@ -15,7 +14,6 @@ from pw_foundation.log import get_logger
 from pagespring import http
 from pagespring.base import AcquireResult
 from pagespring.patterns import _readable, _sitemap
-from pagespring.patterns._site import slug_from_host
 from pagespring.patterns._soup import parse_html
 
 log = get_logger(__name__)
@@ -31,11 +29,6 @@ def _site_name(page: str | None) -> str | None:
     meta = parse_html(page).find("meta", attrs={"property": "og:site_name"})
     content = meta.get("content") if isinstance(meta, Tag) else None
     return content.strip() or None if isinstance(content, str) else None
-
-
-def _slug(base: str) -> str:
-    p = urlparse(base)
-    return "-".join([slug_from_host(p.netloc), *(s for s in p.path.split("/") if s)])
 
 
 _EXTRACTORS: dict[str, _sitemap.Extract] = {"sitemap_crawl": _readable.extract_main}
@@ -81,7 +74,7 @@ class SitemapCrawlPattern:
             raise InvalidInputError(
                 f"none of the {len(pages)} pages {final} lists under {base} has readable content"
             )
-        slug = _slug(base)
+        slug = _sitemap.slug_from_url(base)
         log.info(
             "sitemap_crawl.acquire",
             sitemap=final,
@@ -103,17 +96,6 @@ class SitemapCrawlPattern:
 
     def normalize(self, acq: AcquireResult, workdir: Path) -> Path:
         fragments = _sitemap.staged_fragments(acq, _EXTRACTORS)
-        out = workdir / f"{acq.slug}.html"
-        if not fragments:
-            # Zero bytes trips EmptyOutputError before staging clears a prior deliverable.
-            out.write_text("", encoding="utf-8")
-        else:
-            title = html.escape(acq.title or acq.slug)
-            out.write_text(
-                "<!DOCTYPE html>\n"
-                f'<html lang="en"><head><meta charset="utf-8"><title>{title}</title></head>\n'
-                "<body>\n" + "\n".join(fragments) + "\n</body>\n</html>\n",
-                encoding="utf-8",
-            )
+        out = _sitemap.write_document(workdir, acq, fragments)
         log.info("sitemap_crawl.normalize", slug=acq.slug, out=str(out), pages=len(fragments))
         return out

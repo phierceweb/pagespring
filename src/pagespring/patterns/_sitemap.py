@@ -1,11 +1,12 @@
-"""Sitemap reading, URL scope and the page fetch loop shared by the sitemap-driven crawls; an index
-is expanded into its children, and page order is the sitemap's own."""
+"""Sitemap reading, URL scope and the page fetch loop, shared by the sitemap-driven crawls and
+``chapter_crawl``; an index is expanded into its children, and its page order is kept."""
 
 from __future__ import annotations
 
+import html
 import time
 import xml.etree.ElementTree as ET
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
@@ -20,7 +21,7 @@ from pagespring.base import AcquireResult
 from pagespring.config import cfg
 from pagespring.liveness import CrawlProgress, ProgressWatchdog
 from pagespring.patterns._raw_ledger import Fetched, Ledger, read_ledger, write_ledger
-from pagespring.patterns._site import names_a_file, raw_stem
+from pagespring.patterns._site import names_a_file, raw_stem, slug_from_host
 from pagespring.patterns._soup import parse_html
 
 log = get_logger(__name__)
@@ -73,9 +74,9 @@ def _locs(root: ET.Element, entry: str) -> list[str]:
     return out
 
 
-def sitemap_link(html: str, page_url: str) -> str | None:
+def sitemap_link(page: str, page_url: str) -> str | None:
     """The sitemap a page declares with ``<link rel="sitemap">``, absolute, or None."""
-    link = parse_html(html).find("link", rel="sitemap")
+    link = parse_html(page).find("link", rel="sitemap")
     href = link.get("href") if isinstance(link, Tag) else None
     return urljoin(page_url, href) if isinstance(href, str) and href.strip() else None
 
@@ -97,6 +98,12 @@ def directory(url: str) -> str:
     if segs and names_a_file(segs[-1]):
         segs.pop()
     return f"{p.scheme}://{p.netloc}/" + "".join(f"{s}/" for s in segs)
+
+
+def slug_from_url(base: str) -> str:
+    """A slug naming the host and each segment of ``base``'s path."""
+    p = urlparse(base)
+    return "-".join([slug_from_host(p.netloc), *(s for s in p.path.split("/") if s)])
 
 
 def page_key(url: str) -> tuple[str, str]:
@@ -140,9 +147,10 @@ def crawl(
     in_scope: Callable[[str], bool],
     belongs: Callable[[str], bool] | None = None,
     event: str,
+    held: Mapping[str, str] | None = None,
 ) -> Crawl:
-    """Fetch ``urls`` in order, keeping each in-scope page as fetched in ``raw/`` under a ledger for
-    ``event``; errors and empty pages count as lost, redirects off scope and rejects are skipped."""
+    """Fetch ``urls`` in order (``held`` ones are in hand), keeping each in-scope page in ``raw/``
+    under ``event``'s ledger; errors and empty pages are lost, redirects off scope are skipped."""
     raw_dir.mkdir(parents=True, exist_ok=True)
     result = Crawl()
     ledger = Ledger(strategy=event)
@@ -160,9 +168,12 @@ def crawl(
             )
             result.stalled = True
             break
-        http.polite_sleep()
         try:
-            final, body = http.fetch_text(url)
+            if held is not None and url in held:
+                final, body = url, held[url]
+            else:
+                http.polite_sleep()
+                final, body = http.fetch_text(url)
         except Exception as exc:
             result.lost += 1
             ledger.fetch_lost += 1
@@ -244,3 +255,20 @@ def staged_fragments(acq: AcquireResult, extractors: dict[str, Extract]) -> list
     assembled = assemble(acq.raw_dir, ledger, extract=extractors[ledger.strategy])
     acq.pages, acq.lost = len(assembled.fragments), assembled.lost
     return assembled.fragments
+
+
+def write_document(workdir: Path, acq: AcquireResult, fragments: list[str]) -> Path:
+    """``fragments`` as one HTML page under ``acq``'s title, at ``<slug>.html``."""
+    out = workdir / f"{acq.slug}.html"
+    if not fragments:
+        # Zero bytes trips EmptyOutputError before staging clears a prior deliverable.
+        out.write_text("", encoding="utf-8")
+        return out
+    title = html.escape(acq.title or acq.slug)
+    out.write_text(
+        "<!DOCTYPE html>\n"
+        f'<html lang="en"><head><meta charset="utf-8"><title>{title}</title></head>\n'
+        "<body>\n" + "\n".join(fragments) + "\n</body>\n</html>\n",
+        encoding="utf-8",
+    )
+    return out

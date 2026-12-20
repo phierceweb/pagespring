@@ -43,6 +43,12 @@ def ingest(
         help="Take over a slug holding a DIFFERENT source (deleting it), or accept a "
         "same-source re-crawl far smaller than the manual staged there.",
     ),
+    chapters: bool = typer.Option(
+        False,
+        "--chapters",
+        help="Read URL as a hand-built manual's opening page: stage it and the pages it links "
+        "under its own folder.",
+    ),
     batch: str = typer.Option(
         None,
         "--batch",
@@ -53,8 +59,8 @@ def ingest(
     """Acquire a manual from URL (or each URL in a --batch file) and normalize it into
     incoming/<slug>/."""
     if batch is not None:
-        if url is not None or slug is not None:
-            typer.echo("--batch takes no URL argument or --slug.", err=True)
+        if url is not None or slug is not None or chapters:
+            typer.echo("--batch takes no URL argument, --slug or --chapters.", err=True)
             raise typer.Exit(2)
         _ingest_batch(
             Path(batch),
@@ -75,6 +81,7 @@ def ingest(
             if_changed=if_changed,
             slug_override=slug,
             replace=replace,
+            pattern_name="chapter_crawl" if chapters else None,
         )
     except NoPatternError:
         typer.echo(

@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from structlog.testing import capture_logs
 
 from pagespring import http, raw_io
 from pagespring.base import AcquireResult
@@ -640,3 +641,88 @@ def test_numbered_and_platform_pages_are_all_staged(tmp_path, monkeypatch):
     acq, _text = _staged_text(tmp_path, monkeypatch, bodies)
 
     assert acq.pages == 7
+
+
+def test_standalone_script_and_style_blocks_leave_md_pages_only(tmp_path, monkeypatch):
+    """An ``.mdx`` page reads by MDX's rules, where such a block is JSX."""
+    block = "<style>\na { color: red }\n</style>\n\n<script>\nrun();\n</script>\n"
+    with capture_logs() as logs:
+        _acq, text = _staged_text(
+            tmp_path,
+            monkeypatch,
+            {
+                "docs/a.md": f"# A\n\nBefore.\n\n{block}\nAfter.\n",
+                "docs/b.mdx": f"# B\n\n{block}\nMDX text ![m](m.png).\n",
+                "docs/c.md": "# C\n\n<script>run();</script> Shown.\n",
+            },
+        )
+    a, b, c = text.split("\n\n---\n\n")
+
+    assert "<script" not in a and "<style" not in a
+    assert "Before." in a and "After." in a
+    assert "<script>" in b and "<style>" in b
+    assert "![m](https://raw.githubusercontent.com/o/r/main/docs/m.png)" in b
+    assert "<script>run();</script> Shown." in c
+    (done,) = (e for e in logs if e["event"] == "github_markdown.normalize")
+    assert done["hidden_removed"] == 2
+    (kept,) = (e for e in logs if e["event"] == "github_markdown.hidden_kept")
+    assert kept["reasons"] == ["text-after-close"]
+    assert kept["page"].endswith("c.md")
+
+
+def test_kept_raw_holds_the_blocks_a_renormalize_drops(tmp_path, monkeypatch):
+    acq, _text = _staged_text(
+        tmp_path,
+        monkeypatch,
+        {"docs/a.md": "---\ntitle: A\n---\n\n<script>\nx\n</script>\n\nText.\n"},
+    )
+    (page,) = raw_io.pages(acq.raw_dir, "*.md")
+
+    assert "<script>" in raw_io.read_page(page)
+    text = GitHubMarkdownPattern().normalize(acq, tmp_path).read_text(encoding="utf-8")
+    assert "# A" in text and "Text." in text and "<script>" not in text
+
+
+_SRC = "<!-- source: https://raw.githubusercontent.com/o/r/main/docs/a.md -->\n\n"
+_RAW = "https://raw.githubusercontent.com/o/r/main/docs"
+
+
+@pytest.mark.parametrize(
+    ("body", "staged"),
+    [
+        pytest.param(
+            "---\ntitle: Loading\ndescription: >-\n  <script> tags load code.\n---\n\n"
+            "Shown intro.\n\n    <script>\n    run();\n    </script>\n\n![a](a.png)\n",
+            "# Loading\n\nShown intro.\n\n    <script>\n    run();\n    </script>\n\n"
+            f"![a]({_RAW}/a.png)\n",
+            id="a front-matter line opening on a script tag",
+        ),
+        pytest.param(
+            "<style>\na {}\n</style>\n\n---\nwarning: disconnect the battery.\n---\n\nText.\n",
+            "\n\n---\nwarning: disconnect the battery.\n---\n\nText.\n",
+            id="a ruled note under a leading style",
+        ),
+        pytest.param(
+            "---\ntitle: Install guide\n---\n\n<script>\nrun();\n</script>\n\n# Installing\n\n"
+            "![b](img/b.png)\n",
+            f"# Install guide\n\n\n\n# Installing\n\n![b]({_RAW}/img/b.png)\n",
+            id="a title above a script above the first heading",
+        ),
+        pytest.param(
+            "<script>\nrun();\n</script>\n\nTerm[^1]\n\n[^1]: Note\n\n    ![c](c.png)\n\nEnd.\n",
+            f"\n\nTerm[^1]\n\n[^1]: Note\n\n    ![c]({_RAW}/c.png)\n\nEnd.\n",
+            id="an image in an indented footnote",
+        ),
+    ],
+)
+def test_a_dropped_block_changes_nothing_else_on_its_page(tmp_path, monkeypatch, body, staged):
+    _acq, text = _staged_text(tmp_path, monkeypatch, {"docs/a.md": body})
+
+    assert text.rstrip("\n") == (_SRC + staged).rstrip("\n")
+
+
+def test_markup_in_front_matter_leaves_an_indented_sample_alone(tmp_path, monkeypatch):
+    body = "---\ntitle: T\nabout: >-\n  <b> is bold\n---\n\nWrite:\n\n    ![a](a.png)\n"
+    _acq, text = _staged_text(tmp_path, monkeypatch, {"docs/a.md": body})
+
+    assert text.rstrip("\n") == f"{_SRC}# T\n\nWrite:\n\n    ![a](a.png)"

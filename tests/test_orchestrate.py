@@ -67,6 +67,20 @@ def test_no_pattern_raises(monkeypatch):
         orchestrate.run_ingest("https://unknown.example/x")
 
 
+def test_a_named_pattern_runs_whatever_the_url_classifies_to(monkeypatch):
+    class Named(_FakePattern):
+        name = "named"
+
+    monkeypatch.setattr(orchestrate, "classify", lambda url: _FakePattern())
+    monkeypatch.setattr(
+        orchestrate, "pattern_by_name", lambda name: Named() if name == "named" else None
+    )
+
+    assert orchestrate.run_ingest("https://x", pattern_name="named")["pattern"] == "named"
+    with pytest.raises(orchestrate.NoPatternError, match="'gone'"):
+        orchestrate.run_ingest("https://x", pattern_name="gone")
+
+
 def test_reingest_replaces_stale_artifacts(tmp_path, monkeypatch):
     """Only the image cache survives a re-run: re-downloading it costs more than stray files."""
     monkeypatch.setattr(orchestrate, "classify", lambda url: _FakePattern())

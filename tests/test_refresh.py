@@ -557,3 +557,25 @@ def test_refresh_all_with_patterns_reads_the_directory_it_refreshes(tmp_path, mo
     refresh.refresh_all(patterns={"pdf_url"})
 
     assert seen == []
+
+
+@pytest.mark.parametrize(("opt_in", "named"), [(True, "fake"), (False, None)])
+def test_refresh_names_the_recorded_pattern_only_when_it_is_opt_in(
+    tmp_path, monkeypatch, opt_in, named
+):
+    """No URL classifies to an opt-in pattern, so a refresh that re-classified would switch it."""
+    p = _BodyPattern()
+    p.opt_in = opt_in
+    monkeypatch.setattr(orchestrate, "classify", lambda url: p)
+    orchestrate.run_ingest("https://docs.example.com/foo")
+    monkeypatch.setattr(refresh, "pattern_by_name", lambda name: p)
+    asked = {}
+
+    def run(url, **kwargs):
+        asked.update(kwargs)
+        return {"changed": True}
+
+    monkeypatch.setattr(refresh, "run_ingest", run)
+
+    assert refresh.refresh_slug("fakeapp")["status"] == "changed"
+    assert asked.get("pattern_name") == named

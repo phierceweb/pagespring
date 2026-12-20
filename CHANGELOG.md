@@ -4,6 +4,31 @@ All notable changes to **pagespring** are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/); the project aims to follow
 semantic versioning.
 
+## [0.26.0] — 2026-12-19
+
+### Added
+
+- **`pagespring ingest --chapters <url>`** reads a hand-built manual from its opening page: the page and
+  the pages it links under its own folder, one hop. A heuristic looks for a contents list the chapters
+  repeat and leaves it out of them. `refresh` keeps reading the manual that way.
+
+### Changed
+
+- **`github_markdown` drops standalone `<script>` and `<style>` blocks from `.md` pages**, and leaves the
+  ones it is unsure of. `renormalize` applies it to a kept `raw/`.
+- **Requires `markdown-it-py`** (`>=4.2,<5`), already installed through rich.
+- **Requires pw-core 1.2** (`pw-core[cli]~=1.2.0`), and with it pw-foundation 1.1: a console traceback leaves out
+  each frame's local variables, which `LOG_TRACEBACK_LOCALS=1` shows.
+
+### Fixed
+
+- **A Paligo box label whose last letter carries a combining mark** (a Hindi vowel sign, a Thai tone mark, a
+  separate accent) gains its colon.
+- **A page of a `sitemap.xml` crawl with no `<main>` or `<article>`** can keep text that was left out: only its
+  largest block was staged. Other text on the page can come with it. `renormalize` applies it to a `raw/` kept
+  by 0.25.0.
+- **An accordion marked up as a tab list** keeps its panels.
+
 ## [0.25.0] — 2026-12-06
 
 ### Added

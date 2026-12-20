@@ -3,6 +3,9 @@ it to what a reader sees, with tab labels, code text and MathML kept."""
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Collection, Iterable
+
 from bs4.element import Tag
 
 from pagespring.patterns._mathjax import rebuild_math
@@ -13,6 +16,8 @@ from pagespring.patterns._soup import parse_html
 _CHROME_CSS = "nav, footer, [role=navigation], [role=search], [role=contentinfo]"
 _UNSEEN_CSS = "link, template, .sr-only, .visually-hidden, .screen-reader-text"
 _HEADINGS = ["h1", "h2", "h3", "h4", "h5", "h6"]
+_NOT_OWN_TEXT = {"a", "button", "select", "noscript"}
+_OWN_TEXT_PCT = 80
 _TEXT_BLOCKS = ["p", "pre", "ul", "ol", "table", "blockquote", "dl", "h1", "h2", "h3", "h4"]
 
 
@@ -24,7 +29,7 @@ def _top_level_articles(root: Tag) -> list[Tag]:
     return [a for a in root.find_all("article") if a.find_parent("article") is None]
 
 
-def main_content(soup: Tag) -> Tag | None:
+def main_content(soup: Tag, aside: Iterable[Tag] = ()) -> Tag | None:
     """The page's content node, most specific evidence first; an ``<article>`` in ``<main>`` wins
     only with most of main's text, since several articles are landing-page cards."""
     main = soup.find("main")
@@ -38,7 +43,32 @@ def main_content(soup: Tag) -> Tag | None:
     articles = _top_level_articles(soup)
     if len(articles) == 1:
         return articles[0]
-    return _densest_block(soup)
+    best = _densest_block(soup)
+    return _most_of_the_text(soup, best, list(aside)) if best is not None else None
+
+
+def _own_text(soup: Tag, aside: Collection[Tag] = ()) -> Counter[int]:
+    """How much text each element holds outside links, controls and ``aside``, by ``id``."""
+    left_out = {id(el) for el in aside}
+    held: Counter[int] = Counter()
+    for text in soup.strings:
+        around = list(text.parents)
+        if not any(el.name in _NOT_OWN_TEXT or id(el) in left_out for el in around):
+            for el in around:
+                held[id(el)] += len(" ".join(text.split()))
+    return held
+
+
+def _most_of_the_text(soup: Tag, block: Tag, aside: Collection[Tag]) -> Tag:
+    """``block``, or the nearest element around it that holds most of the page's own text, counted
+    with ``aside`` and without: a page split over sibling blocks has no one dense block."""
+    counts = [_own_text(soup)] + ([_own_text(soup, aside)] if aside else [])
+    page = id(soup.find("body") or soup)
+    return next(
+        el
+        for el in (block, *block.parents)
+        if all(100 * held[id(el)] >= _OWN_TEXT_PCT * held[page] for held in counts)
+    )
 
 
 def _densest_block(soup: Tag) -> Tag | None:
@@ -129,7 +159,7 @@ def _line_text(line: Tag) -> str:
 
 def _label_tab_panels(root: Tag) -> None:
     """Show every tab panel under its tab's label; the strip goes only once every tab labels a
-    panel, since otherwise it holds the only copy of some labels."""
+    panel outside it, since otherwise it holds the only copy of some labels or panels."""
     factory = parse_html("")
     used: set[int] = set()
     for panel in root.select('[role="tabpanel"]'):
@@ -147,6 +177,8 @@ def _label_tab_panels(root: Tag) -> None:
         used.add(id(tab))
     for tablist in root.select('[role="tablist"]'):
         tabs = tablist.select('[role="tab"]')
+        if tablist.select_one('[role="tabpanel"]') is not None:
+            continue
         if tabs and all(id(t) in used for t in tabs):
             tablist.decompose()
 
@@ -167,12 +199,24 @@ def _tab_for(root: Tag, panel: Tag) -> Tag | None:
 
 def extract_main(html: str, page_url: str) -> str | None:
     """The page's main content without site chrome, cleaned; None when it has no text."""
+    node = extract_node(without_chrome(html), page_url)
+    return str(node) if node is not None else None
+
+
+def without_chrome(html: str) -> Tag:
+    """The parsed page without its navigation, search and footer."""
     soup = parse_html(html)
     for el in soup.select(_CHROME_CSS):
         if not el.decomposed:
             el.decompose()
-    node = main_content(soup)
+    return soup
+
+
+def extract_node(page: Tag, page_url: str, aside: Iterable[Tag] = ()) -> Tag | None:
+    """``extract_main``'s element of a page from ``without_chrome``, for a caller that has more to
+    take out."""
+    node = main_content(page, aside)
     if node is None:
         return None
     clean(node, page_url)
-    return str(node) if node.get_text(strip=True) else None
+    return node if node.get_text(strip=True) else None

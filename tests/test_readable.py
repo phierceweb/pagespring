@@ -39,6 +39,46 @@ def test_role_main_then_a_sole_article_then_the_densest_block():
     assert node is not None and node.get("id") == "body"
 
 
+_NOTE = (
+    "<section class='note'><h2>Release {0}</h2><ul><li>"
+    + "fixed a fault " * 10
+    + "</li></ul></section>"
+)
+
+
+def test_text_split_over_sibling_blocks_is_one_main_content():
+    notes = "".join(_NOTE.format(i) for i in range(9))
+    node = _main(
+        "<html><body><div id='menu'><ul><li><a href='/a'>Home</a></li></ul>"
+        "<p>Search the site</p></div>"
+        f"<div id='page'><div id='corpus'><h1>Status</h1>{notes}</div></div></body></html>"
+    )
+    assert node is not None and node.get("id") == "corpus"
+
+
+def test_an_opening_page_keeps_its_contents_list_under_its_own_text():
+    """The list is the densest block, and the text beside it is the page's only own text."""
+    entries = "".join(f"<dt><a href='/{i}'>Chapter {i}</a></dt>" for i in range(40))
+    node = _main(
+        "<body><div id='page'><div><h1>Manual</h1><p>For version 2.</p></div>"
+        f"<div><dl>{entries}</dl></div></div><p></p></body>"
+    )
+    assert node is not None and node.get("id") == "page"
+
+
+@pytest.mark.parametrize(("beside", "expected"), [(20, "body"), (21, "page")])
+def test_the_densest_block_stands_when_it_holds_four_fifths_of_the_text(beside, expected):
+    """Links, controls, what only shows without scripts and indentation do not count as text."""
+    uncounted = "".join(
+        f"<{tag}>{'x' * 900}</{tag}>" for tag in ("a", "button", "select", "noscript")
+    )
+    node = _main(
+        f"<html><head><title>{'t' * 50}</title></head><body><div id='page'><div id='body'><p>{'b' * 40}\n{' ' * 90}{'b' * 39}</p></div>{uncounted}"
+        f"<div><p>{'s' * beside}</p></div></div><footer></footer></body></html>"
+    )
+    assert node is not None and node.get("id") == expected
+
+
 def test_a_page_with_no_text_block_has_no_main_content():
     assert _main("<html><body><img src='x.png'></body></html>") is None
 
@@ -114,6 +154,22 @@ def test_tab_panels_are_unhidden_and_carry_their_labels():
     assert [p.find("strong").get_text() for p in panels] == ["npm", "pnpm"]
     assert not any(p.has_attr("hidden") for p in panels)
     assert soup.find(attrs={"role": "tablist"}) is None
+
+
+@pytest.mark.parametrize("wrap", ["<main>{}</main>", "<div>{}</div>"])
+def test_an_accordion_that_is_one_tablist_keeps_its_panels(wrap):
+    items = "".join(
+        f"<div><div role='tab' id='h{i}'><a href='#c{i}'>Question {i}</a></div>"
+        f"<div role='tabpanel' id='c{i}' aria-labelledby='h{i}'><p>Answer {i}</p></div></div>"
+        for i in range(3)
+    )
+    page = wrap.format(f"<h1>FAQ</h1><p>Before</p><div role='tablist'>{items}</div><p>After</p>")
+
+    out = _readable.extract_main(page, "https://docs.example.com/faq") or ""
+    text = BeautifulSoup(out, "html.parser").get_text(" ", strip=True)
+
+    assert [f"Answer {i}" in text for i in range(3)] == [True] * 3
+    assert text.startswith("FAQ Before") and text.endswith("After")
 
 
 def test_a_tablist_whose_panels_name_no_tab_is_kept():

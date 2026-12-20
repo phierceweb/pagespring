@@ -54,7 +54,11 @@ def refresh_slug(slug: str) -> RefreshOutcome:
     keep_raw = (incoming_dir / "raw").is_dir()
     try:
         res = run_ingest(
-            m["source_url"], if_changed=True, keep_raw=keep_raw, slug_override=m["slug"]
+            m["source_url"],
+            if_changed=True,
+            keep_raw=keep_raw,
+            slug_override=m["slug"],
+            pattern_name=pattern.name if pattern is not None and pattern.opt_in else None,
         )
     except AcquireError as exc:
         log.warning("refresh.failed", slug=slug, error=exc.detail)

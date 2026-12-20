@@ -8,6 +8,7 @@ from pagespring.patterns.adobe_helpx import AdobeHelpxPattern
 from pagespring.patterns.api_spec import ApiSpecPattern
 from pagespring.patterns.apple_help import AppleHelpPattern
 from pagespring.patterns.archive_download import ArchiveDownloadPattern
+from pagespring.patterns.chapter_crawl import ChapterCrawlPattern
 from pagespring.patterns.docs_probe import DocsProbePattern
 from pagespring.patterns.gitbook import GitBookPattern
 from pagespring.patterns.github_markdown import GitHubMarkdownPattern
@@ -34,6 +35,7 @@ PATTERNS: list[Pattern] = [
     PdfUrlPattern(),
     ArchiveDownloadPattern(),
     SitemapCrawlPattern(),
+    ChapterCrawlPattern(),
     GitBookPattern(),
     DocsProbePattern(),
 ]

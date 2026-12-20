@@ -52,7 +52,7 @@ class Pattern(Protocol):
     name: str
     # One fetch, not a crawl: refresh may probe its stored validators, and a 1-page result is whole.
     single_fetch: bool
-    # False on every pattern; nothing reads it.
+    # Asked for by name, since no URL matches it: refresh re-runs it rather than re-classifying.
     opt_in: bool
 
     def match(self, url: str) -> bool:

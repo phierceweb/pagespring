@@ -230,6 +230,7 @@ def detect(url: str) -> Detection:
         "generator meta tag (MkDocs/Docusaurus/Hugo/Asciidoctor), the tells of Docsy, Antora, "
         "Starlight, VitePress, WordPress, MediaWiki, Sphinx and Docsify, "
         "search/search_index.json (MkDocs), and llms.txt at and above the URL's path; "
-        f"none matched{f' (generator tags: {gen})' if gen else ''}. The source needs its "
+        f"none matched{f' (generator tags: {gen})' if gen else ''}. If this page "
+        "links the manual's chapters, `ingest --chapters` reads them; otherwise the source needs its "
         "own pattern (see docs/architecture.md, 'Adding a new pattern')."
     )

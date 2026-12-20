@@ -1007,9 +1007,11 @@ def test_ingest_batch_of_a_file_without_urls_or_unreadable_exits_2(batch_ingest,
 
 
 @pytest.mark.parametrize(
-    "extra", [["https://a.example/docs"], ["--slug", "tidy"]], ids=["url", "slug"]
+    "extra",
+    [["https://a.example/docs"], ["--slug", "tidy"], ["--chapters"]],
+    ids=["url", "slug", "chapters"],
 )
-def test_ingest_batch_refuses_a_url_or_slug_beside_it(batch_ingest, tmp_path, extra):
+def test_ingest_batch_refuses_a_single_source_option_beside_it(batch_ingest, tmp_path, extra):
     urls = tmp_path / "urls.txt"
     urls.write_text("https://a.example/docs\n", encoding="utf-8")
 
@@ -1017,6 +1019,31 @@ def test_ingest_batch_refuses_a_url_or_slug_beside_it(batch_ingest, tmp_path, ex
 
     assert r.exit_code == 2
     assert batch_ingest == []
+
+
+@pytest.mark.parametrize(("extra", "named"), [(["--chapters"], "chapter_crawl"), ([], None)])
+def test_ingest_chapters_names_the_chapter_crawl(monkeypatch, extra, named):
+    asked = {}
+
+    def fake_run_ingest(url, **kwargs):
+        asked.update(kwargs)
+        raise NoPatternError(url)
+
+    monkeypatch.setattr(_cli_ingest, "run_ingest", fake_run_ingest)
+    runner.invoke(app, ["ingest", "https://a.example/manual/", *extra])
+
+    assert asked["pattern_name"] == named
+
+
+def test_ingest_chapters_of_a_page_linking_none_exits_2_naming_the_scope(monkeypatch, tmp_path):
+    monkeypatch.setenv("INCOMING_DIR", str(tmp_path))
+    page = "<html><body><p>All of it.</p><a href='/blog/'>Blog</a></body></html>"
+    monkeypatch.setattr(http, "fetch_text", lambda url, *a, **k: (url, page))
+
+    r = runner.invoke(app, ["ingest", "--chapters", "https://a.example/manual/"])
+
+    assert r.exit_code == 2
+    assert "https://a.example/manual/" in r.output and "--chapters" in r.output
 
 
 def test_ingest_without_a_url_or_batch_exits_2(batch_ingest):

@@ -75,11 +75,15 @@ def _pages(fuzzy_js: str) -> list[str]:
 
 
 def _wants_colon(text: str) -> bool:
-    """A label gains a colon when it holds no ASCII or full-width colon and its last code point is
-    a letter, digit or closing bracket."""
+    """A label gains a colon when it holds no ASCII or full-width colon and ends in a letter, digit
+    or closing bracket, combining marks on it skipped."""
     if ":" in text or "\uff1a" in text:
         return False
-    return text[-1].isalnum() or unicodedata.category(text[-1]) == "Pe"
+    for char in reversed(text):
+        category = unicodedata.category(char)
+        if not category.startswith("M"):
+            return char.isalnum() or category == "Pe"
+    return False
 
 
 def _label_admonitions(soup: BeautifulSoup, node: Tag) -> None:

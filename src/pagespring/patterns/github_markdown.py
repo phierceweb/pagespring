@@ -17,6 +17,7 @@ from pagespring.base import AcquireResult
 from pagespring.liveness import CrawlProgress
 from pagespring.patterns._gitbook import lead_with_front_matter_title
 from pagespring.patterns._md_code import outside_code
+from pagespring.patterns._md_hidden import strip_hidden_blocks
 from pagespring.patterns._mdx import mdx_to_markdown
 from pagespring.patterns._ordering import natural_key as _natural_key
 from pagespring.patterns._site import raw_stem
@@ -141,12 +142,21 @@ def _resolve_images(md: str, source_url: str) -> str:
     )
 
 
-def _page_markdown(page: Path) -> str:
+def _page_markdown(page: Path) -> tuple[str, int]:
+    """The page as staged, and how many hidden blocks left it."""
     text = raw_io.read_page(page)
     mdx = raw_io.logical_name(page).endswith(".mdx")
     md = lead_with_front_matter_title(mdx_to_markdown(text) if mdx else text)
     source = _SOURCE_RE.search(text)
-    return _resolve_images(md, source.group(1)) if source else md
+    if source:
+        md = _resolve_images(md, source.group(1))
+    if mdx:
+        return md, 0
+    # Last: CommonMark knows no front matter, so it can pair an opener there with a later closer.
+    md, removed, refused = strip_hidden_blocks(md)
+    if refused:
+        log.info("github_markdown.hidden_kept", page=raw_io.logical_name(page), reasons=refused)
+    return md, removed
 
 
 class GitHubMarkdownPattern:
@@ -233,6 +243,12 @@ class GitHubMarkdownPattern:
         pages = sorted(found, key=raw_io.logical_name)
         parts = [_page_markdown(p) for p in pages]
         out = workdir / f"{acq.slug}.md"
-        out.write_text("\n\n---\n\n".join(parts), encoding="utf-8")
-        log.info("github_markdown.normalize", slug=acq.slug, out=str(out), pages=len(parts))
+        out.write_text("\n\n---\n\n".join(md for md, _removed in parts), encoding="utf-8")
+        log.info(
+            "github_markdown.normalize",
+            slug=acq.slug,
+            out=str(out),
+            pages=len(parts),
+            hidden_removed=sum(removed for _md, removed in parts),
+        )
         return out

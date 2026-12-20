@@ -3,7 +3,7 @@
 import pytest
 
 from pagespring.base import Pattern
-from pagespring.registry import PATTERNS, classify
+from pagespring.registry import PATTERNS, classify, pattern_by_name
 
 _ROUTES = [
     ("https://support.apple.com/guide/numbers/welcome/mac", "apple_help"),
@@ -79,8 +79,13 @@ def test_every_pattern_declares_single_fetch_and_opt_in_as_bools(pattern):
     assert type(pattern.opt_in) is bool
 
 
-def test_no_pattern_sets_opt_in():
-    assert [p.name for p in PATTERNS if p.opt_in] == []
+def test_an_opt_in_pattern_is_registered_and_claims_no_url():
+    opt_in = [p for p in PATTERNS if p.opt_in]
+
+    assert [p.name for p in opt_in] == ["chapter_crawl"]
+    for url, _expected in _ROUTES:
+        assert not any(p.match(url) for p in opt_in)
+    assert pattern_by_name("chapter_crawl") is opt_in[0]
 
 
 def test_the_single_fetch_patterns():

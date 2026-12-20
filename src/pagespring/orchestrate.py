@@ -29,13 +29,13 @@ from pagespring._staging import (
 from pagespring.config import cfg
 from pagespring.localize import _recorded_image_pass
 from pagespring.paths import fold_slug
-from pagespring.registry import classify
+from pagespring.registry import classify, pattern_by_name
 
 log = get_logger(__name__)
 
 
 class NoPatternError(Exception):
-    """No registered pattern matched the URL (the CLI turns this into guidance)."""
+    """No registered pattern matched the URL, or has the name asked for."""
 
 
 class EmptyOutputError(Exception):
@@ -78,12 +78,14 @@ def run_ingest(
     slug_override: str | None = None,
     replace: bool = False,
     protected_slugs: Collection[str] = (),
+    pattern_name: str | None = None,
 ) -> IngestResult:
-    """Acquire and normalize ``url`` into ``incoming/<slug>/`` with its manifest; returns stats.
-    ``if_changed`` still crawls but stages nothing identical; protected slugs resist ``replace``."""
-    pattern = classify(url)
+    """Acquire and normalize ``url``, by ``pattern_name`` or its classified pattern, into
+    ``incoming/<slug>/``. ``if_changed`` still crawls; protected slugs resist ``replace``."""
+    pattern = classify(url) if pattern_name is None else pattern_by_name(pattern_name)
     if pattern is None:
-        raise NoPatternError(url)
+        named = f"no registered pattern named {pattern_name!r}"
+        raise NoPatternError(url if pattern_name is None else named)
 
     work = Path(mkdtemp(prefix="pagespring-"))
     try:

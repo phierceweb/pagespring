@@ -464,9 +464,33 @@ def test_a_label_gains_a_colon_only_after_a_letter_digit_or_bracket_and_without_
     assert _label(f'<h3 class="title">{title}</h3>') == f"<p><strong>{label}</strong></p>"
 
 
+@pytest.mark.parametrize(
+    ("title", "label"),
+    [
+        (
+            "\u091f\u093f\u092a\u094d\u092a\u0923\u0940",
+            "\u091f\u093f\u092a\u094d\u092a\u0923\u0940:",
+        ),
+        (
+            "\u0e04\u0e33\u0e40\u0e15\u0e37\u0e2d\u0e19\u0e23\u0e39\u0e49",
+            "\u0e04\u0e33\u0e40\u0e15\u0e37\u0e2d\u0e19\u0e23\u0e39\u0e49:",
+        ),
+        ("Cafe\u0301", "Cafe\u0301:"),
+        ("Tre\u0302\u0301", "Tre\u0302\u0301:"),
+        ("Mode (beta)\u0301", "Mode (beta)\u0301:"),
+        ("Note!\u0301", "Note!\u0301"),
+        ("Note: cafe\u0301", "Note: cafe\u0301"),
+        ("\u0301", "\u0301"),
+    ],
+)
+def test_a_label_ending_in_combining_marks_is_read_by_the_character_they_sit_on(title, label):
+    assert _label(f'<h3 class="title">{title}</h3>') == f"<p><strong>{label}</strong></p>"
+
+
 _ENDS_GAIN = "aZ\u00e9\u6ce8\u05d4\u0416" + "07\u0663" + ")]}\uff09\u300d"
 _ENDS_KEEP = ".!?-([\u2026\ufe55\u2236\ua789"
 _COLONS = ":\uff1a"
+_MARKS = "\u0301\u093f\u0e49\u20e3"
 
 
 def test_each_generated_label_gains_a_colon_as_the_changelog_says():
@@ -478,6 +502,7 @@ def test_each_generated_label_gains_a_colon_as_the_changelog_says():
             body = body[:at] + rng.choice(_COLONS) + body[at:]
         text = (body + rng.choice(_ENDS_GAIN + _ENDS_KEEP + _COLONS)).strip() or "x"
         gains = text[-1] in _ENDS_GAIN and not any(c in text for c in _COLONS)
+        text += "".join(rng.choice(_MARKS) for _ in range(rng.choice([0, 0, 1, 2])))
         want = f"{' '.join(text.split())}{':' if gains else ''}"
 
         assert _label(f'<h3 class="title">{text}</h3>') == f"<p><strong>{want}</strong></p>", text

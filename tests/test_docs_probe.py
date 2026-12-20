@@ -85,6 +85,7 @@ def test_probe_unrecognized_raises_invalid_input(tmp_path, monkeypatch):
     with pytest.raises(InvalidInputError) as exc_info:
         DocsProbePattern().acquire("https://plain.example.com", tmp_path)
     assert "probed" in str(exc_info.value)
+    assert "`ingest --chapters`" in str(exc_info.value)
 
 
 def test_generic_static_dir_does_not_route_to_sphinx(tmp_path, monkeypatch):
