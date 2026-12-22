@@ -33,6 +33,9 @@ _CHROME_CSS = ", ".join(
         # Geekdoc
         "aside.gdoc-nav, div.gdoc-page__header, div.gdoc-page__footer, a.gdoc-page__anchor",
         "div.gdoc-post__meta",
+        # A custom theme: language links, in-page contents, version stamp, search results.
+        "div.wrapper > div.lang-btn-box, div.wrapper > div.toc-box, div.wrapper > div.lastmod",
+        "main > div.results",
     )
 )
 # Sidebars that list the whole manual in reading order.

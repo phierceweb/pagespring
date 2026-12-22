@@ -51,8 +51,8 @@ Every staged deliverable gets a sibling `incoming/<slug>/manifest.json` (`manife
 ```json
 {
   "schema_version": 9,
-  "pagespring_version": "0.26.0",
-  "normalized_by": "0.26.0",
+  "pagespring_version": "0.27.0",
+  "normalized_by": "0.27.0",
   "source_url": "https://rust-lang.github.io/mdBook/",
   "pattern": "docs_probe",
   "slug": "rust-lang-mdbook-documentation",

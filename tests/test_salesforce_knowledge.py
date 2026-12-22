@@ -228,6 +228,21 @@ class TestSingleArticle:
         assert acq.slug == "acme-player-batch-exporter"
 
 
+@pytest.mark.parametrize(
+    ("names", "expected"),
+    [
+        (["question_answer_Answer__c", "question_answer_Question__c"], "question_answer_"),
+        (["Standard_How_to_fix_it__c", "Standard_What_s_the_issue__c"], "Standard_"),
+        (["ab_cd__c", "ab_ce__c", "ab_cf__c"], "ab_"),
+        (["Answer__c", "Question__c"], ""),
+        (["block_Message__c"], ""),
+        ([], ""),
+    ],
+)
+def test_shared_prefix_ends_at_an_underscore(names, expected):
+    assert salesforce_knowledge._shared_prefix(names) == expected
+
+
 def test_normalize_writes_one_titled_document(site, tmp_path):
     site({"ka01": _block("A", "Alpha", "<p>alpha</p>"), "ka02": _block("B", "Beta", "<p>b</p>")})
     pattern = SalesforceKnowledgePattern()

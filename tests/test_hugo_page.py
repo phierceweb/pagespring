@@ -144,6 +144,75 @@ def test_a_geekdoc_post_keeps_its_title_and_drops_its_meta_line():
     assert "One minute to read" not in frag
 
 
+def _stamped_page(wrapper, beside=""):
+    return (
+        '<html><body><header class="header"><nav>Menu</nav></header><main class="main">'
+        f'<article class="article"><div class="wrapper">{wrapper}</div></article>{beside}'
+        "</main></body></html>"
+    )
+
+
+def test_a_stamped_theme_loses_its_stamp_contents_box_language_links_and_search_shell():
+    frag = _extracted(
+        _stamped_page(
+            "<h1>Setting levels</h1>"
+            '<div class="lang-btn-box"><a class="lang-btn" href="/de/">Deutsch</a></div>'
+            '<div class="toc-box"><p>Table of Contents</p>'
+            '<ul><li><a href="#workflow">Workflow</a></li></ul></div>'
+            '<h2 id="workflow">Workflow</h2><p>Real documentation.</p>'
+            '<div class="lastmod">Product 4.0.0</div>',
+            beside='<div class="results"><div class="scrollable"><div class="wrapper"></div></div></div>',
+        )
+    )
+    assert "Real documentation." in frag and '<h2 id="workflow">Workflow</h2>' in frag
+    for gone in (
+        "lang-btn",
+        "Deutsch",
+        "toc-box",
+        "Table of Contents",
+        "lastmod",
+        "4.0.0",
+        "results",
+    ):
+        assert gone not in frag
+
+
+@pytest.mark.parametrize("name", ["lastmod", "toc-box", "lang-btn-box", "results"])
+def test_a_block_of_a_stamped_theme_class_inside_the_content_stays(name):
+    frag = _extracted(
+        _stamped_page(
+            f'<h1>Theming</h1><blockquote><div class="{name}">An authored example</div></blockquote>'
+            f'<div class="note"><div class="{name}">A nested one</div></div>'
+        )
+    )
+    assert "An authored example" in frag and "A nested one" in frag
+
+
+@pytest.mark.parametrize(
+    ("around", "names"),
+    [
+        ("{}", ("lastmod", "toc-box", "lang-btn-box")),
+        ("<article>{}</article>", ("lastmod", "toc-box", "lang-btn-box", "results")),
+        ('<div class="content">{}</div>', ("lastmod", "toc-box", "lang-btn-box", "results")),
+        ('<div class="page-wrapper">{}</div>', ("lastmod", "toc-box", "lang-btn-box", "results")),
+        ('<div class="wrapper">{}</div>', ("results",)),
+    ],
+    ids=["main", "article", "content", "page-wrapper", "wrapper"],
+)
+def test_the_same_classes_in_another_layout_stay(around, names):
+    """Only a child of the stamped theme's ``wrapper`` or, for the search shell, of ``main`` goes."""
+    blocks = "".join(f'<div class="{name}">Kept {name}</div>' for name in names)
+    frag = _extracted(f"<html><body><main>{around.format(blocks)}</main></body></html>")
+    assert all(f"Kept {name}" in frag for name in names)
+
+
+@pytest.mark.parametrize(("heading", "empty"), [("<h1>License</h1>", False), ("", True)])
+def test_a_stamped_page_is_empty_only_without_its_heading(heading, empty):
+    frag = _extracted(_stamped_page(f'{heading}<div class="lastmod">Product 4.0.0</div>'))
+    assert heading in frag and "lastmod" not in frag
+    assert _hugo_page.is_empty(frag) is empty
+
+
 @pytest.mark.parametrize(
     ("fragment", "expected"),
     [

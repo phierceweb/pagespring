@@ -35,6 +35,7 @@ jobs:
       - run: mypy src
       - run: python -m pw_foundation.guards
       - run: python bin/check-framework
+      - run: python -m pip check
       - run: pytest
   build:
     needs: gates

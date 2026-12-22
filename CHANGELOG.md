@@ -4,6 +4,21 @@ All notable changes to **pagespring** are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/); the project aims to follow
 semantic versioning.
 
+## [0.27.0] — 2026-12-22
+
+### Changed
+
+- **The Hugo route strips one more theme's page chrome**: a product-version stamp, an in-page contents box,
+  language links and a search-results block. A staged manual loses them at its next ingest or `refresh`.
+- **Requires pw-core 1.3** (`pw-core[cli]~=1.3.0`), and with it pw-foundation 1.2.
+
+### Fixed
+
+- **A page whose text hangs under list items with no list around them** is read, in a `sitemap.xml` crawl and
+  under `ingest --chapters`. It was counted as lost, and a manual made of such pages was refused. The read is a
+  heuristic: it can miss such a page, bring other text with it or leave some of the page's own out.
+  `renormalize` applies it to a `raw/` kept by 0.25.0 or later.
+
 ## [0.26.0] — 2026-12-19
 
 ### Added

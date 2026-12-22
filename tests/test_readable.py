@@ -79,8 +79,148 @@ def test_the_densest_block_stands_when_it_holds_four_fifths_of_the_text(beside, 
     assert node is not None and node.get("id") == expected
 
 
+_BARE_ITEMS = (
+    "<li><a href='#a'>Section A</a><li><a href='#b'>Section B</a><br><br>"
+    "<li><b>Section A</b><br>" + "real prose " * 40 + "<pre>code()</pre>"
+    "<li><b>Section B</b><br>" + "more prose " * 40
+)
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("<div id='page'>", "</div>"),
+        ("<section id='page'>", "</section>"),
+        # A table right under <body> is a block; <center> is never weighed for one.
+        ("<center><table><tr><td id='page'>", "</td></tr></table></center>"),
+    ],
+)
+def test_list_items_with_no_list_around_them_are_read_when_no_other_block_is(before, after):
+    node = _main(
+        "<html><body><div id='top'><a href='/'>Home</a></div>"
+        f"{before}{_BARE_ITEMS}{after}</body></html>"
+    )
+    assert node is not None and node.get("id") == "page"
+
+
+def test_bare_list_items_under_body_are_read():
+    node = _main(f"<html><body>{_BARE_ITEMS}</body></html>")
+    assert node is not None and node.name == "body"
+
+
+def test_a_list_set_aside_does_not_stand_for_a_shorter_chapter_of_bare_items():
+    entries = "".join(
+        f"<li>{i}.1 <a href='/{i}'>The contents list's own entry for part {i}</a></li>"
+        for i in range(90)
+    )
+    soup = BeautifulSoup(
+        f"<html><body><div id='page'><div id='list'>{entries}</div>"
+        "<div><li><b>Chapter</b><br>a short chapter</li></div></div></body></html>",
+        "html.parser",
+    )
+    alone = _readable.main_content(soup)
+    node = _readable.main_content(soup, soup.select("#list"))
+    assert alone is not None and alone.get("id") == "list"
+    assert node is not None and node.get("id") == "page"
+
+
+@pytest.mark.parametrize(("wrap", "expected"), [(("", ""), "page"), (("<ul>", "</ul>"), "body")])
+def test_a_page_with_a_text_block_is_read_the_same_beside_bare_list_items(wrap, expected):
+    """Bare items count only when nothing else does."""
+    items = "".join(f"<li><a href='/{i}'>Chapter {i} of the manual</a></li>" for i in range(30))
+    node = _main(
+        f"<html><body><div id='menu'>{wrap[0]}{items}{wrap[1]}</div>"
+        "<div id='page'><p>" + "real prose " * 30 + "</p></div></body></html>"
+    )
+    assert node is not None and (node.get("id") or node.name) == expected
+
+
+def test_extract_main_reads_a_page_of_bare_list_items_without_its_site_links():
+    html = (
+        "<html><body><div class='top'><a href='/buy'>PURCHASE</a></div>"
+        "<div class='strip'><div class='heading'>Reference</div>"
+        f"{_BARE_ITEMS}</div>"
+        "<div class='foot'><a href='/old'>Old Versions</a></div></body></html>"
+    )
+    frag = _readable.extract_main(html, "https://d.test/ref/page.php")
+    assert frag is not None
+    assert "Reference" in frag and "real prose" in frag and "more prose" in frag
+    assert "code()" in frag
+    assert "PURCHASE" not in frag and "Old Versions" not in frag
+
+
+def test_a_short_page_of_bare_list_items_is_read_without_the_site_menus_beside_it():
+    menu = "".join(f"<br><a href='/site/{i}'>Site page {i}</a>" for i in range(20))
+    html = (
+        f"<html><body><div class='top'>{menu}</div>"
+        "<div class='strip'><div class='heading'>Theme image reference</div>"
+        "<li><a href='guide.php'>The guide</a><li><a href='images.php'>The images</a></div>"
+        f"<div class='foot'>{menu}<br>Copyright Vendor</div></body></html>"
+    )
+    frag = _readable.extract_main(html, "https://d.test/ref/")
+    assert frag is not None
+    assert all(kept in frag for kept in ("Theme image reference", "The guide", "The images"))
+    assert "Site page" not in frag and "Copyright" not in frag
+
+
+@pytest.mark.parametrize(
+    "page", ["<html><head><title>{0}</title></head><body>{1}</body></html>", "{1}"]
+)
+@pytest.mark.parametrize(
+    ("held", "own", "expected"),
+    [
+        (99, 198, "items"),
+        (99, 199, "page"),
+        (100, 199, "items"),
+        (100, 200, "page"),
+        (159, 200, "page"),
+        (160, 200, "items"),
+    ],
+)
+def test_bare_items_stand_for_a_page_under_200_characters_with_half_its_text(
+    page, held, own, expected
+):
+    """A longer page's need four fifths. Links do not count."""
+    items = f"<div id='items'><li>{'b' * held}</li><a href='/'>{'x' * 900}</a></div>"
+    beside = f"<div>{'s' * (own - held)}</div>"
+    node = _main(page.format("t" * 50, f"<div id='page'>{items}{beside}</div>"))
+    assert node is not None and node.get("id") == expected
+
+
+def test_bare_items_with_less_than_half_of_a_short_page_are_widened_to_four_fifths():
+    node = _main(
+        f"<body><div id='page'><div id='most'><div><li>{'b' * 40}</li></div>{'c' * 30}</div>"
+        f"<div>{'s' * 30}</div></div></body>"
+    )
+    assert node is not None and node.get("id") == "page"
+
+
+@pytest.mark.parametrize(
+    "blocks",
+    [
+        "<div id='list'><li>{n:n<60}</li></div><div><li>{b:b<130}</li></div><div>{s:s<40}</div>",
+        "<div><div id='list'><li>{n:n<300}</li></div>{b:b<10}</div><div>{s:s<60}</div>",
+    ],
+    ids=["towards the 200 characters", "and is left out where the block is widened"],
+)
+def test_a_list_set_aside_counts(blocks):
+    page = blocks.format(n="n", b="b", s="s")
+    soup = BeautifulSoup(f"<body><div id='page'>{page}</div></body>", "html.parser")
+    node = _readable.main_content(soup, soup.select("#list"))
+    assert node is not None and node.get("id") == "page"
+
+
+def test_a_short_page_is_widened_to_four_fifths_of_its_text_without_the_list_set_aside():
+    listed = f"<div id='list'><li>{'n' * 100}</li></div>"
+    page = f"<div id='page'><div>{listed}{'b' * 10}</div><div>{'s' * 20}</div></div>"
+    soup = BeautifulSoup(f"<body>{page}</body>", "html.parser")
+    node = _readable.main_content(soup, soup.select("#list"))
+    assert node is not None and node.get("id") == "page"
+
+
 def test_a_page_with_no_text_block_has_no_main_content():
     assert _main("<html><body><img src='x.png'></body></html>") is None
+    assert _main("<html><body><div>text in a bare div<br><b>bold</b></div></body></html>") is None
 
 
 def _clean(html: str, url: str = "https://d.test/guide/page/") -> str:

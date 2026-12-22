@@ -272,6 +272,53 @@ def test_pages_with_no_readable_content_are_refused(tmp_path, monkeypatch):
         ChapterCrawlPattern().acquire(_SEED, tmp_path)
 
 
+def _bare(title, *links):
+    anchors = "".join(f"<li><a href='{href}'>{href}</a>" for href in links)
+    return (
+        f"<html><head><title>{title}</title></head><body>"
+        "<div class='top'><a href='/'>Home</a></div>"
+        f"<div class='strip'><div class='heading'>{title}</div>{anchors}"
+        f"<li><b>{title}</b><br>" + f"Body of {title}. " * 10 + "</div></body></html>"
+    )
+
+
+def test_a_manual_whose_text_hangs_under_bare_list_items_is_staged(tmp_path, monkeypatch):
+    _serve(monkeypatch, {_SEED: _bare("Manual", "a/"), f"{_SEED}a/": _bare("Chapter A")})
+
+    acq = ChapterCrawlPattern().acquire(_SEED, tmp_path)
+
+    assert (acq.pages, acq.lost) == (2, 0)
+    seed, one = re.split(r"<!-- source: \S+ -->", _staged(acq, tmp_path)[0])[1:]
+    assert seed.count("Body of Manual.") == 10 and one.count("Body of Chapter A.") == 10
+    assert "Home" not in seed + one
+
+
+@pytest.mark.parametrize("end", ["</li>", ""], ids=["closed", "unclosed"])
+@pytest.mark.parametrize("number", ["", "{}. "], ids=["plain", "numbered"])
+def test_a_short_chapter_beside_a_longer_contents_list_of_bare_items_is_staged(
+    tmp_path, monkeypatch, number, end
+):
+    entries = "".join(
+        f"<li>{number.format(1000 + i)}<a href='{_SEED}c{i % 3}/#s{i}'>"
+        f"The contents list's own entry for part {i} of the whole printed manual</a>{end}"
+        for i in range(90)
+    )
+
+    def page(title):
+        items = f"<li><b>{title}</b><br>" + f"Body of {title}. " * 3 + end
+        return f"<html><body><div>{entries}</div><div>{items}</div></body></html>"
+
+    pages = {_SEED: page("Manual"), **{f"{_SEED}c{i}/": page(f"Chapter {i}") for i in range(3)}}
+    _serve(monkeypatch, pages)
+
+    acq = ChapterCrawlPattern().acquire(_SEED, tmp_path)
+
+    assert (acq.pages, acq.lost) == (4, 0)
+    sections = re.split(r"<!-- source: \S+ -->", _staged(acq, tmp_path)[0])[1:]
+    assert [s.count("own entry") for s in sections] == [90, 0, 0, 0]
+    assert all(s.count(f"Body of Chapter {i}.") == 3 for i, s in enumerate(sections[1:]))
+
+
 @pytest.mark.parametrize("url", ["./manual.html", "file:///tmp/manual.html", "manual"])
 def test_a_seed_that_is_not_a_web_url_is_refused(tmp_path, url):
     with pytest.raises(InvalidInputError, match="http"):

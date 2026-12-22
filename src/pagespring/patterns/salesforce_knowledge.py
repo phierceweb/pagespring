@@ -4,7 +4,6 @@ guest Aura API its pages load them with — a topic's articles in title order, o
 from __future__ import annotations
 
 import html as _html
-import os
 import re
 from pathlib import Path
 from typing import Any
@@ -61,12 +60,23 @@ def _vendor(url: str) -> str:
     return slugify(host.split(".")[0]) or "help"
 
 
+def _shared_prefix(names: list[str]) -> str:
+    """The names' common leading characters up to their last underscore ("" for a lone name)."""
+    if len(names) < 2:
+        return ""
+    shared = 0
+    for chars in zip(*names, strict=False):
+        if len(set(chars)) > 1:
+            break
+        shared += 1
+    return names[0][: names[0].rfind("_", 0, shared) + 1]
+
+
 def _body_html(fields: dict[str, Any]) -> str:
     """The article's custom rich-text fields, a question or issue ahead of its answer."""
     custom = sorted(name for name in fields if name.endswith("__c"))
     # Fields carry their record type as a prefix (question_answer_Answer__c), so match past it.
-    shared = os.path.commonprefix(custom) if len(custom) > 1 else ""
-    shared = shared[: shared.rfind("_") + 1]
+    shared = _shared_prefix(custom)
     body = [n for n in custom if isinstance(fields[n], str) and fields[n].strip()]
     body.sort(key=lambda name: (not _FRAMING_RE.search(name[len(shared) :]), name))
     return "\n".join(fields[name] for name in body)

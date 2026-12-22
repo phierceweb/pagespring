@@ -18,6 +18,8 @@ _UNSEEN_CSS = "link, template, .sr-only, .visually-hidden, .screen-reader-text"
 _HEADINGS = ["h1", "h2", "h3", "h4", "h5", "h6"]
 _NOT_OWN_TEXT = {"a", "button", "select", "noscript"}
 _OWN_TEXT_PCT = 80
+_SHORT_PAGE = 200
+_SHORT_PAGE_PCT = 50
 _TEXT_BLOCKS = ["p", "pre", "ul", "ol", "table", "blockquote", "dl", "h1", "h2", "h3", "h4"]
 
 
@@ -44,7 +46,15 @@ def main_content(soup: Tag, aside: Iterable[Tag] = ()) -> Tag | None:
     if len(articles) == 1:
         return articles[0]
     best = _densest_block(soup)
-    return _most_of_the_text(soup, best, list(aside)) if best is not None else None
+    if best is not None:
+        return _most_of_the_text(soup, best, list(aside))
+    # A page can leave the list tags off its <li>. Weighed with the other blocks, a menu of such
+    # items would outweigh a shorter page beside it.
+    best = _densest_block(soup, ["li"])
+    if best is None:
+        return None
+    # On a short page the site's own few words are enough to widen the block to its menus.
+    return _most_of_the_text(soup, best, list(aside), short_page_pct=_SHORT_PAGE_PCT)
 
 
 def _own_text(soup: Tag, aside: Collection[Tag] = ()) -> Counter[int]:
@@ -59,24 +69,29 @@ def _own_text(soup: Tag, aside: Collection[Tag] = ()) -> Counter[int]:
     return held
 
 
-def _most_of_the_text(soup: Tag, block: Tag, aside: Collection[Tag]) -> Tag:
-    """``block``, or the nearest element around it that holds most of the page's own text, counted
-    with ``aside`` and without: a page split over sibling blocks has no one dense block."""
+def _most_of_the_text(
+    soup: Tag, block: Tag, aside: Collection[Tag], *, short_page_pct: int = _OWN_TEXT_PCT
+) -> Tag:
+    """``block`` if it holds enough of the page's own text, else the nearest element around it that
+    holds most, counted with ``aside`` and without: a page can be split over sibling blocks."""
     counts = [_own_text(soup)] + ([_own_text(soup, aside)] if aside else [])
     page = id(soup.find("body") or soup)
+    enough = short_page_pct if counts[0][page] < _SHORT_PAGE else _OWN_TEXT_PCT
+    if all(100 * held[id(block)] >= enough * held[page] for held in counts):
+        return block
     return next(
         el
-        for el in (block, *block.parents)
+        for el in block.parents
         if all(100 * held[id(el)] >= _OWN_TEXT_PCT * held[page] for held in counts)
     )
 
 
-def _densest_block(soup: Tag) -> Tag | None:
-    """The block holding the most text in its own paragraphs, lists and code."""
+def _densest_block(soup: Tag, blocks: list[str] = _TEXT_BLOCKS) -> Tag | None:
+    """The block holding the most text in its own ``blocks``."""
     best: Tag | None = None
     best_len = 0
     for el in soup.find_all(["body", "div", "section", "td"]):
-        n = sum(_text_len(c) for c in el.find_all(_TEXT_BLOCKS, recursive=False))
+        n = sum(_text_len(c) for c in el.find_all(blocks, recursive=False))
         if n > best_len:
             best, best_len = el, n
     return best
