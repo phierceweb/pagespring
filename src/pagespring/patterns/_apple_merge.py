@@ -150,11 +150,13 @@ def extract_body(page_html: str, target_level: int) -> str | None:
     return root.decode_contents()
 
 
-def build_merged_html(in_dir: Path, slug: str) -> tuple[str, list[str]]:
+def build_merged_html(
+    in_dir: Path, slug: str, *, title: str | None = None
+) -> tuple[str, list[str]]:
     """Merge in_dir's saved pages into one HTML document; also returns the slugs whose body could
     not be extracted, which the crawl's ``pages`` still counts."""
     welcome = raw_io.find(in_dir, "welcome.html")
-    title = app_title(slug, welcome)
+    title = title or app_title(slug, welcome)
     files_by_slug = {
         raw_io.logical_stem(p): p
         for p in raw_io.pages(in_dir, "*.html")

@@ -12,6 +12,7 @@ from pw_foundation.utils.hashing import content_hash
 
 from pagespring import manifest
 from pagespring._prose import prose
+from pagespring._reingest import with_options
 
 log = get_logger(__name__)
 
@@ -110,7 +111,7 @@ def read_usable(slug_dir: Path) -> manifest.Manifest:
         raise PreconditionError(f"no manifest for {slug_dir}/ — ingest it first")
     if not usable(m):
         raise PreconditionError(
-            f"manifest.json in {slug_dir}/ is missing required fields — re-ingest"
+            f"manifest.json in {slug_dir}/ is missing required fields — re-ingest{with_options(m)}"
         )
     return m
 
@@ -123,7 +124,7 @@ def open_for_image_pass(slug_dir: Path, m: manifest.Manifest) -> None:
     if state == "damaged":
         raise PreconditionError(
             f"{deliverable} no longer matches the hash its manifest records — re-ingest "
-            f"{slug_dir.name}; localize would record the damaged file as verified"
+            f"{slug_dir.name}{with_options(m)}; localize would record the damaged file as verified"
         )
     if state == "unverifiable":
         log.warning("localize.unverifiable", slug=slug_dir.name, deliverable=str(deliverable))

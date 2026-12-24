@@ -14,6 +14,10 @@ LEDGER_NAME = "fetched.json"
 FORMAT = 1
 
 
+class UnreadableLedgerError(PreconditionError):
+    """The kept pages cannot be replayed."""
+
+
 @dataclass(frozen=True)
 class Fetched:
     file: str  # the page's logical name in raw/
@@ -36,7 +40,7 @@ def read_ledger(raw_dir: Path) -> Ledger | None:
     """The ledger, or None for a raw without one.
 
     Raises:
-        PreconditionError: the ledger exists but cannot be read, so the pages cannot be replayed.
+        UnreadableLedgerError: the ledger exists but cannot be read, so the pages cannot be replayed.
     """
     path = raw_dir / LEDGER_NAME
     if not path.is_file():
@@ -47,11 +51,7 @@ def read_ledger(raw_dir: Path) -> Ledger | None:
         pages = [Fetched(str(p["file"]), str(p["url"]), str(p["final"])) for p in data["pages"]]
         ledger = Ledger(str(data["strategy"]), int(data["fetch_lost"]), pages)
     except (ValueError, KeyError, TypeError) as exc:
-        raise PreconditionError(
-            f"{path} is unreadable ({exc}) — re-ingest with --keep-raw"
-        ) from None
+        raise UnreadableLedgerError(f"{path} is unreadable ({exc})") from None
     if fmt != FORMAT:
-        raise PreconditionError(
-            f"{path} is ledger format {fmt!r}, not {FORMAT} — re-ingest with --keep-raw"
-        )
+        raise UnreadableLedgerError(f"{path} is ledger format {fmt!r}, not {FORMAT}")
     return ledger

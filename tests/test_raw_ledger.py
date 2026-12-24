@@ -73,7 +73,7 @@ def test_a_raw_without_a_ledger_reads_none(tmp_path):
 def test_an_unreadable_ledger_raises(tmp_path, text):
     (tmp_path / "fetched.json").write_text(text)
 
-    with pytest.raises(PreconditionError, match="re-ingest with --keep-raw"):
+    with pytest.raises(_raw_ledger.UnreadableLedgerError, match="unreadable|ledger format"):
         _raw_ledger.read_ledger(tmp_path)
 
 

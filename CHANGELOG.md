@@ -4,6 +4,35 @@ All notable changes to **pagespring** are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/); the project aims to follow
 semantic versioning.
 
+## [0.28.0] — 2026-12-23
+
+### Added
+
+- **`pagespring ingest --page <url>`** stages one web page as the whole manual. `refresh` keeps reading it
+  that way.
+- **`pagespring ingest --title <name>`** names the manual in place of the title its source gives. `refresh`
+  and `renormalize` keep it; an `ingest` without it puts the source's title back. The manifest records the
+  choice as `title_given` (schema 10).
+
+### Changed
+
+- **`ingest --chapters` can read chapters an opening page links by query**, such as
+  `/manual?page=setup` and `/manual?page=mixing`, where that page links no other page in its folder. A
+  `?page=` link holding a space, a control character or a letter outside ASCII can stop the ingest with a
+  message naming the link.
+- **The Hugo route can leave out the site's own search page**, such as one built on Tipue Search. A staged
+  manual loses it at its next ingest or `refresh`.
+- **`patterns` marks an opt-in pattern** with the `ingest` option that asks for it.
+
+### Fixed
+
+- **A page carrying a per-visit form token** (a hidden field in its content) no longer reads as changed at
+  every `refresh`: hidden fields are left out of a `sitemap.xml` crawl, a Starlight site and what `ingest
+  --chapters` and `--page` stage.
+- **`ingest --chapters` stages the opening page once** when a chapter link serves the same `<body>` at
+  another address.
+- **A message that says to re-ingest a manual** can name options it needs, such as `--chapters`.
+
 ## [0.27.0] — 2026-12-22
 
 ### Changed

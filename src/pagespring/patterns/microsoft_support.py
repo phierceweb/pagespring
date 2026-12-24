@@ -213,7 +213,7 @@ class MicrosoftSupportPattern:
         )
 
     def normalize(self, acq: AcquireResult, workdir: Path) -> Path:
-        title = acq.slug.replace("-", " ").title()
+        title = acq.title or f"{acq.slug.replace('-', ' ').title()} Help"
         parts = [raw_io.read_page(p) for p in raw_io.pages(acq.raw_dir, "*.html")]
         if not parts:
             # The wrapper alone is non-empty, so staging would accept it and clear
@@ -224,8 +224,8 @@ class MicrosoftSupportPattern:
             )
         doc = (
             '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
-            f"<title>{_html.escape(title)} Help</title></head>\n<body>\n"
-            f"<h1>{_html.escape(title)} Help</h1>\n" + "\n".join(parts) + "\n</body></html>\n"
+            f"<title>{_html.escape(title)}</title></head>\n<body>\n"
+            f"<h1>{_html.escape(title)}</h1>\n" + "\n".join(parts) + "\n</body></html>\n"
         )
         out = workdir / f"{acq.slug}.html"
         out.write_text(doc, encoding="utf-8")

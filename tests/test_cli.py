@@ -9,6 +9,7 @@ import sys
 import time
 
 import pytest
+from pw_core.fetch import Body
 from typer.testing import CliRunner
 
 import pagespring.cli as climod
@@ -1008,8 +1009,8 @@ def test_ingest_batch_of_a_file_without_urls_or_unreadable_exits_2(batch_ingest,
 
 @pytest.mark.parametrize(
     "extra",
-    [["https://a.example/docs"], ["--slug", "tidy"], ["--chapters"]],
-    ids=["url", "slug", "chapters"],
+    [["https://a.example/docs"], ["--slug", "tidy"], ["--chapters"], ["--page"], ["--title", "T"]],
+    ids=["url", "slug", "chapters", "page", "title"],
 )
 def test_ingest_batch_refuses_a_single_source_option_beside_it(batch_ingest, tmp_path, extra):
     urls = tmp_path / "urls.txt"
@@ -1038,7 +1039,10 @@ def test_ingest_chapters_names_the_chapter_crawl(monkeypatch, extra, named):
 def test_ingest_chapters_of_a_page_linking_none_exits_2_naming_the_scope(monkeypatch, tmp_path):
     monkeypatch.setenv("INCOMING_DIR", str(tmp_path))
     page = "<html><body><p>All of it.</p><a href='/blog/'>Blog</a></body></html>"
-    monkeypatch.setattr(http, "fetch_text", lambda url, *a, **k: (url, page))
+    body = Body(
+        "https://a.example/manual/", page.encode(), None, {"etag": None, "last_modified": None}
+    )
+    monkeypatch.setattr(http, "fetch_body", lambda url, *a, **k: body)
 
     r = runner.invoke(app, ["ingest", "--chapters", "https://a.example/manual/"])
 

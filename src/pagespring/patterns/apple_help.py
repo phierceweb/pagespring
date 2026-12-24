@@ -184,7 +184,7 @@ class AppleHelpPattern:
 
     def normalize(self, acq: AcquireResult, workdir: Path) -> Path:
         out_path = workdir / f"{acq.slug}.html"
-        merged, dropped = build_merged_html(acq.raw_dir, acq.slug)
+        merged, dropped = build_merged_html(acq.raw_dir, acq.slug, title=acq.title)
         pages = raw_io.pages(acq.raw_dir, "*.html")
         topics = [p for p in pages if raw_io.logical_name(p) != "welcome.html"]
         if len(dropped) == len(topics):

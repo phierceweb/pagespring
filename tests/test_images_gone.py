@@ -2,8 +2,9 @@
 `audit` stop advising a re-run that cannot fetch it."""
 
 import json
-import time
+import sys
 import urllib.error
+from collections import Counter
 from email.message import Message
 
 import pytest
@@ -332,11 +333,62 @@ def test_a_markdown_copy_a_pass_re_points_is_not_declined(tmp_path, monkeypatch,
     assert found["localize_incomplete"].startswith("1 remote image ref(s)")
 
 
-def test_declined_refs_are_counted_in_linear_time():
-    doc = "".join(f'<img src="https://x.com/img {i}.png">\n' for i in range(8000))
-    started = time.monotonic()
-    audit._declined_refs(doc)
-    assert time.monotonic() - started < 0.5
+def test_declined_refs_scan_the_document_once_however_many_refs_it_holds(monkeypatch):
+    scans: list[str] = []
+    calls: Counter[str] = Counter()
+    matcher, localizer = audit._REMOTE_IMG_RE, audit.remote_image_starts
+
+    class Document(str):
+        def __getattribute__(self, name):  # a string method can read the whole text
+            scans.append(name)
+            return super().__getattribute__(name)
+
+        def __contains__(self, text):
+            scans.append("in")
+            return super().__contains__(text)
+
+        def __getitem__(self, where):
+            scans.append("slice")
+            return super().__getitem__(where)
+
+        def __iter__(self):
+            scans.append("iter")
+            return super().__iter__()
+
+        def __str__(self):
+            scans.append("copy")
+            return super().__str__()
+
+    class Counted:
+        def finditer(self, text):
+            scans.append("audit")
+            return matcher.finditer(text)
+
+    def counted(text):
+        scans.append("localizer")
+        return starts
+
+    def count(frame, event, arg):  # a scan by ``re`` or ``str.count`` reaches no method above
+        if event in ("call", "c_call"):
+            calls[arg.__name__ if event == "c_call" else frame.f_code.co_name] += 1
+
+    monkeypatch.setattr(audit, "_REMOTE_IMG_RE", Counted())
+    monkeypatch.setattr(audit, "remote_image_starts", counted)
+    taken = "".join(f'<img src="https://x.com/img {i}.png">\n' for i in range(150))
+    doc = taken + "".join(f"![a](https://x.com/{i}.png junk)\n" for i in range(150))
+    starts = localizer(doc)
+    document, profiler = Document(doc), sys.getprofile()
+
+    sys.setprofile(count)
+    try:
+        declined = audit._declined_refs(document)
+    finally:
+        sys.setprofile(profiler)
+
+    assert declined == 150
+    assert sorted(scans) == ["audit", "localizer"]
+    assert {name for name, n in calls.items() if n >= 150} == {"start"}, calls
+    assert isinstance(starts, set)
 
 
 def test_audit_still_advises_a_rerun_for_the_rest(tmp_path, monkeypatch, incoming):

@@ -14,7 +14,9 @@ from pagespring.patterns._site import absolutize_refs, flatten_responsive_images
 from pagespring.patterns._soup import parse_html
 
 _CHROME_CSS = "nav, footer, [role=navigation], [role=search], [role=contentinfo]"
-_UNSEEN_CSS = "link, template, .sr-only, .visually-hidden, .screen-reader-text"
+_UNSEEN_CSS = (
+    'link, template, input[type="hidden" i], .sr-only, .visually-hidden, .screen-reader-text'
+)
 _HEADINGS = ["h1", "h2", "h3", "h4", "h5", "h6"]
 _NOT_OWN_TEXT = {"a", "button", "select", "noscript"}
 _OWN_TEXT_PCT = 80
@@ -31,30 +33,31 @@ def _top_level_articles(root: Tag) -> list[Tag]:
     return [a for a in root.find_all("article") if a.find_parent("article") is None]
 
 
-def main_content(soup: Tag, aside: Iterable[Tag] = ()) -> Tag | None:
-    """The page's content node, most specific evidence first; an ``<article>`` in ``<main>`` wins
-    only with most of main's text, since several articles are landing-page cards."""
+def main_content(soup: Tag, aside: Iterable[Tag] = (), *, whole: bool = False) -> Tag | None:
+    """The page's content node: the ``<main>`` or lone ``<article>`` it marks, else the element with
+    most of its own text, or with all of it where the page is a ``whole`` manual."""
     main = soup.find("main")
     if not isinstance(main, Tag):
         main = soup.select_one('[role="main"]')
     if isinstance(main, Tag):
-        articles = _top_level_articles(main)
+        articles = _top_level_articles(main)  # several are a landing page's cards
         if len(articles) == 1 and 2 * _text_len(articles[0]) >= _text_len(main):
             return articles[0]
         return main
     articles = _top_level_articles(soup)
     if len(articles) == 1:
         return articles[0]
+    most, short = (100, 100) if whole else (_OWN_TEXT_PCT, _SHORT_PAGE_PCT)
     best = _densest_block(soup)
     if best is not None:
-        return _most_of_the_text(soup, best, list(aside))
+        return _most_of_the_text(soup, best, list(aside), most=most, short_page=most)
     # A page can leave the list tags off its <li>. Weighed with the other blocks, a menu of such
     # items would outweigh a shorter page beside it.
     best = _densest_block(soup, ["li"])
     if best is None:
         return None
     # On a short page the site's own few words are enough to widen the block to its menus.
-    return _most_of_the_text(soup, best, list(aside), short_page_pct=_SHORT_PAGE_PCT)
+    return _most_of_the_text(soup, best, list(aside), most=most, short_page=short)
 
 
 def _own_text(soup: Tag, aside: Collection[Tag] = ()) -> Counter[int]:
@@ -70,19 +73,19 @@ def _own_text(soup: Tag, aside: Collection[Tag] = ()) -> Counter[int]:
 
 
 def _most_of_the_text(
-    soup: Tag, block: Tag, aside: Collection[Tag], *, short_page_pct: int = _OWN_TEXT_PCT
+    soup: Tag, block: Tag, aside: Collection[Tag], *, most: int, short_page: int
 ) -> Tag:
-    """``block`` if it holds enough of the page's own text, else the nearest element around it that
-    holds most, counted with ``aside`` and without: a page can be split over sibling blocks."""
+    """``block`` if it holds enough of the page's own text, else the nearest element around it with
+    ``most`` percent, counted with ``aside`` and without: a page can be split over sibling blocks."""
     counts = [_own_text(soup)] + ([_own_text(soup, aside)] if aside else [])
     page = id(soup.find("body") or soup)
-    enough = short_page_pct if counts[0][page] < _SHORT_PAGE else _OWN_TEXT_PCT
+    enough = short_page if counts[0][page] < _SHORT_PAGE else most
     if all(100 * held[id(block)] >= enough * held[page] for held in counts):
         return block
     return next(
         el
         for el in block.parents
-        if all(100 * held[id(el)] >= _OWN_TEXT_PCT * held[page] for held in counts)
+        if all(100 * held[id(el)] >= most * held[page] for held in counts)
     )
 
 
@@ -212,9 +215,9 @@ def _tab_for(root: Tag, panel: Tag) -> Tag | None:
     return None
 
 
-def extract_main(html: str, page_url: str) -> str | None:
+def extract_main(html: str, page_url: str, *, whole: bool = False) -> str | None:
     """The page's main content without site chrome, cleaned; None when it has no text."""
-    node = extract_node(without_chrome(html), page_url)
+    node = extract_node(without_chrome(html), page_url, whole=whole)
     return str(node) if node is not None else None
 
 
@@ -227,10 +230,12 @@ def without_chrome(html: str) -> Tag:
     return soup
 
 
-def extract_node(page: Tag, page_url: str, aside: Iterable[Tag] = ()) -> Tag | None:
+def extract_node(
+    page: Tag, page_url: str, aside: Iterable[Tag] = (), *, whole: bool = False
+) -> Tag | None:
     """``extract_main``'s element of a page from ``without_chrome``, for a caller that has more to
     take out."""
-    node = main_content(page, aside)
+    node = main_content(page, aside, whole=whole)
     if node is None:
         return None
     clean(node, page_url)

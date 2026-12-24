@@ -17,6 +17,7 @@ from pagespring.liveness import CrawlProgress
 from pagespring.patterns._hugo_page import (
     extract,
     is_empty,
+    is_search_page,
     is_whole_section_view,
     listed_pages,
     sidebar,
@@ -196,6 +197,9 @@ def acquire(base_url: str, workdir: Path, *, slug: str, title: str | None) -> Ac
             continue
         if is_empty(fragment):
             log.info("hugo.empty_page", url=page)
+            continue
+        if is_search_page(fragment):
+            log.info("hugo.search_page", url=page)
             continue
         # A sitemap entry that redirects to another page is that page again.
         digest = content_hash(fragment)

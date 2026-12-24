@@ -12,6 +12,7 @@ from pw_foundation.log import get_logger, log_exception
 
 from pagespring import http, manifest
 from pagespring._integrity import deliverable_intact
+from pagespring._reingest import given_title, opt_in_pattern, with_options
 from pagespring.config import cfg
 from pagespring.orchestrate import AcquireError, EmptyOutputError, NoPatternError, run_ingest
 from pagespring.paths import slug_dir
@@ -37,7 +38,11 @@ def refresh_slug(slug: str) -> RefreshOutcome:
     if m is None:
         return {"slug": slug, "status": "skipped", "detail": "no manifest — ingest it first"}
     if not _refreshable(m):
-        return {"slug": slug, "status": "skipped", "detail": "unreadable manifest — re-ingest"}
+        return {
+            "slug": slug,
+            "status": "skipped",
+            "detail": f"unreadable manifest — re-ingest{with_options(m)}",
+        }
 
     # Validators vouch for one response of source_url, never a crawl or the staged copy;
     # an acquire that fetched the PDF from another URL records none.
@@ -58,7 +63,8 @@ def refresh_slug(slug: str) -> RefreshOutcome:
             if_changed=True,
             keep_raw=keep_raw,
             slug_override=m["slug"],
-            pattern_name=pattern.name if pattern is not None and pattern.opt_in else None,
+            pattern_name=opt_in_pattern(m),
+            title=given_title(m),
         )
     except AcquireError as exc:
         log.warning("refresh.failed", slug=slug, error=exc.detail)
@@ -104,10 +110,13 @@ def refresh_slugs(slugs: Sequence[str]) -> list[RefreshOutcome]:
             can replay. Every name is checked before the first fetch.
     """
     folded = list(dict.fromkeys(slug_dir(s).name for s in slugs))
-    missing = [s for s in folded if not _refreshable(manifest.read_manifest(slug_dir(s)))]
+    held = {s: manifest.read_manifest(slug_dir(s)) for s in folded}
+    missing = {s: with_options(m) if m else "" for s, m in held.items() if not _refreshable(m)}
     if missing:
+        own = ", ".join(f"{s}{options}" for s, options in missing.items() if options)
         raise InvalidInputError(
-            f"no readable manifest for {', '.join(missing)} — ingest it first; nothing was refreshed"
+            f"no readable manifest for {', '.join(missing)} — ingest it first"
+            f"{f' ({own})' if own else ''}; nothing was refreshed"
         )
     return [_refresh_isolated(s) for s in folded]
 

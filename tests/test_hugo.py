@@ -499,6 +499,26 @@ def test_a_page_with_nothing_to_read_is_skipped_not_lost(tmp_path, monkeypatch):
     assert acq.lost == 0
 
 
+def test_the_sites_own_search_page_is_skipped_not_lost(tmp_path, monkeypatch):
+    page = "<html><body><main><h1>{}</h1>{}</main></body></html>"
+    pages = {
+        "/intro/": ("/intro/", page.format("Intro", "<p>Body.</p>")),
+        "/license/": ("/license/", page.format("License", "")),
+        "/search/": (
+            "/search/",
+            page.format("Search Results", '<div id="tipue_search_content"></div>'),
+        ),
+    }
+
+    acq, staged, fetched = _crawl(
+        tmp_path, monkeypatch, _sitemap("/intro/", "/license/", "/search/"), pages
+    )
+
+    assert staged == ["/intro/", "/license/"]
+    assert (acq.pages, acq.lost, acq.truncated) == (2, 0, False)
+    assert f"{_ROOT}/search/" in fetched
+
+
 def test_one_page_under_two_urls_is_staged_once(tmp_path, monkeypatch):
     """A directory URL and its index.html are one page, as is a sitemap entry that
     redirects to another."""

@@ -195,18 +195,26 @@ def test_bare_items_with_less_than_half_of_a_short_page_are_widened_to_four_fift
     assert node is not None and node.get("id") == "page"
 
 
-@pytest.mark.parametrize(
-    "blocks",
-    [
-        "<div id='list'><li>{n:n<60}</li></div><div><li>{b:b<130}</li></div><div>{s:s<40}</div>",
-        "<div><div id='list'><li>{n:n<300}</li></div>{b:b<10}</div><div>{s:s<60}</div>",
-    ],
-    ids=["towards the 200 characters", "and is left out where the block is widened"],
-)
-def test_a_list_set_aside_counts(blocks):
-    page = blocks.format(n="n", b="b", s="s")
-    soup = BeautifulSoup(f"<body><div id='page'>{page}</div></body>", "html.parser")
-    node = _readable.main_content(soup, soup.select("#list"))
+def _read_with_the_list_set_aside(blocks):
+    soup = BeautifulSoup(f"<body><div id='page'>{blocks}</div></body>", "html.parser")
+    return _readable.main_content(soup, soup.select("#list"))
+
+
+def test_a_list_set_aside_counts_towards_the_200_characters_of_a_short_page():
+    """Without the list this page is short, and the bare items' 130 of 170 would stand."""
+    node = _read_with_the_list_set_aside(
+        f"<div id='list'><li>{'n' * 60}</li></div><div><li>{'b' * 130}</li></div>"
+        f"<div>{'s' * 40}</div>"
+    )
+    assert node is not None and node.get("id") == "page"
+
+
+def test_a_block_is_widened_past_one_that_holds_little_outside_the_list_set_aside():
+    """The list's parent holds 310 of the page's 370 characters, and 10 of the 70 outside the list."""
+    node = _read_with_the_list_set_aside(
+        f"<div id='around'><div id='list'><li>{'n' * 300}</li></div>{'b' * 10}</div>"
+        f"<div>{'s' * 60}</div>"
+    )
     assert node is not None and node.get("id") == "page"
 
 
@@ -216,6 +224,52 @@ def test_a_short_page_is_widened_to_four_fifths_of_its_text_without_the_list_set
     soup = BeautifulSoup(f"<body>{page}</body>", "html.parser")
     node = _readable.main_content(soup, soup.select("#list"))
     assert node is not None and node.get("id") == "page"
+
+
+def _words(html: str, *, whole: bool) -> str:
+    page = BeautifulSoup(f"<html><body>{html}</body></html>", "html.parser")
+    node = _readable.main_content(page, whole=whole)
+    assert node is not None
+    return node.get_text()
+
+
+@pytest.mark.parametrize("beside", [1, 100, 250])
+@pytest.mark.parametrize("wrap", ["{}", "<div>{}</div>"])
+def test_a_page_read_whole_leaves_out_none_of_its_own_text(beside, wrap):
+    page = wrap.format(f"<div><p>{'a' * 1000}</p></div><section><p>{'b' * beside}</p></section>")
+
+    assert _words(page, whole=True) == "a" * 1000 + "b" * beside
+    assert _words(page, whole=False) == "a" * 1000
+
+
+def test_a_page_read_whole_is_widened_past_an_element_one_character_short_of_it():
+    page = f"<div><div><p>{'a' * 1000}</p></div><p>{'b' * 50}</p></div><p>c</p>"
+
+    assert _words(page, whole=True) == "a" * 1000 + "b" * 50 + "c"
+
+
+@pytest.mark.parametrize(("items", "beside"), [(100, 60), (198, 1)])
+def test_a_short_page_of_bare_items_read_whole_keeps_the_text_beside_them(items, beside):
+    page = f"<div><li>{'a' * items}</li></div><div><span>{'b' * beside}</span></div>"
+
+    assert _words(page, whole=True) == "a" * items + "b" * beside
+    assert _words(page, whole=False) == "a" * items
+
+
+@pytest.mark.parametrize("block", ["<p>{}</p>", "<li>{}</li>"])
+def test_a_page_read_whole_leaves_out_links_beside_its_text(block):
+    page = f"<div><a href='/'>Home</a></div><div>{block.format('a' * 100)}</div>"
+
+    assert _words(page, whole=True) == "a" * 100
+
+
+@pytest.mark.parametrize(
+    "mark", ["<main>{}</main>", "<div role='main'>{}</div>", "<article>{}</article>"]
+)
+def test_a_page_that_marks_its_content_is_read_whole_from_the_mark_alone(mark):
+    page = f"<div><p>{'x' * 50}</p></div>" + mark.format(f"<p>{'a' * 100}</p>")
+
+    assert _words(page, whole=True) == "a" * 100
 
 
 def test_a_page_with_no_text_block_has_no_main_content():
@@ -278,6 +332,43 @@ def test_screen_reader_text_and_hidden_icons_are_dropped():
     assert "Section titled" not in out
     assert out.count("<svg") == 1  # the aria-hidden icon goes, the labelled image stays
     assert "<script" not in out and "<link" not in out
+
+
+@pytest.mark.parametrize("kind", ["hidden", "HIDDEN", "Hidden"])
+def test_a_hidden_form_field_is_dropped(kind):
+    html = (
+        "<main><h1>Manual</h1><form method='post'>"
+        f"<input type='{kind}' name='csrf' value='token-1'></form><p>Body text.</p></main>"
+    )
+
+    out = _readable.extract_main(html, "https://x.example/docs/")
+
+    assert "token-1" not in out and "csrf" not in out
+    assert "<form" in out and "Body text." in out
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "<input type='text' value='kept-1'>",
+        "<input value='kept-1'>",
+        "<input type=' hidden ' value='kept-1'>",
+        "<input type='hidden-ish' value='kept-1'>",
+        "<textarea hidden>kept-1</textarea>",
+    ],
+    ids=["text", "no-type", "padded-type", "another-type", "another-element"],
+)
+def test_a_field_a_browser_shows_or_that_is_no_hidden_input_stays(field):
+    html = f"<main><h1>Manual</h1><form>{field}</form><p>Body text.</p></main>"
+
+    assert "kept-1" in _readable.extract_main(html, "https://x.example/docs/")
+
+
+def test_two_reads_that_differ_in_a_hidden_token_come_out_the_same():
+    page = "<main><form><input type='hidden' value='{}'></form><p>Body text.</p></main>"
+    read = [_readable.extract_main(page.format(t), "https://x.example/docs/") for t in ("a1", "b2")]
+
+    assert read[0] == read[1]
 
 
 def test_tab_panels_are_unhidden_and_carry_their_labels():

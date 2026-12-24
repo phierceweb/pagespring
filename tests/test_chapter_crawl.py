@@ -10,12 +10,14 @@ from posixpath import dirname, normpath
 from urllib.parse import urlsplit
 
 import pytest
+from pw_core.fetch import Body
 from pw_foundation.exceptions import InvalidInputError
 
-from pagespring import http, orchestrate, raw_io, refresh, renormalize
+from pagespring import http, manifest, orchestrate, raw_io, refresh, renormalize
 from pagespring.base import Pattern
 from pagespring.config import cfg
 from pagespring.patterns import _sitemap, chapter_crawl
+from pagespring.patterns._raw_ledger import read_ledger
 from pagespring.patterns._soup import parse_html
 from pagespring.patterns.chapter_crawl import ChapterCrawlPattern, _extractor
 from pagespring.patterns.chapter_crawl import _chapters as chapters
@@ -51,7 +53,12 @@ def _serve(monkeypatch, pages, *, redirects=None):
             raise OSError(f"404 {url}")
         return url, pages[url]
 
+    def body(url, **kwargs):
+        final, page = fetch(url)
+        return Body(final, page.encode(), None, {"etag": None, "last_modified": None})
+
     monkeypatch.setattr(http, "fetch_text", fetch)
+    monkeypatch.setattr(http, "fetch_body", body)
     monkeypatch.setattr(http, "polite_sleep", lambda *a, **k: asked.append("wait"))
     return asked
 
@@ -175,6 +182,387 @@ def test_a_page_named_like_a_file_is_a_chapter():
     assert chapters(_page("M", *links), _SEED) == [f"{_SEED}{x}" for x in links]
 
 
+def test_chapters_told_apart_by_their_query_are_each_a_chapter():
+    links = ["/manual?page=intro", "/manual/?page=setup", "?page=faq", "/manual"]
+
+    assert chapters(_page("M", *links), _SEED) == [
+        f"{_H}/manual?page=intro",
+        f"{_SEED}?page=setup",
+        f"{_SEED}?page=faq",
+    ]
+
+
+def test_beside_a_page_of_its_own_a_query_names_no_chapter():
+    """A wiki links each page's edit, history and print views by query, beside its chapters."""
+    links = ["install", "/manual?action=edit", "?action=diff", "?page=2", "?page=3", "config"]
+
+    assert chapters(_page("M", *links), _SEED) == [f"{_SEED}install", f"{_SEED}config"]
+
+
+def test_an_address_beside_the_seeds_is_one_chapter_whatever_its_queries():
+    links = ["view.php?page=1", "view.php?page=2", "about/"]
+
+    got = chapters(_page("M", *links), f"{_SEED}index.html")
+
+    assert got == [f"{_SEED}view.php", f"{_SEED}about/"]
+
+
+@pytest.mark.parametrize(
+    ("links", "expected"),
+    [
+        (["a?ref=nav", "b?ref=nav"], ["a", "b"]),
+        (["a", "a?print=1"], ["a"]),
+        (["a?print=1", "a"], ["a"]),
+        (["a?", "a?x=1"], ["a"]),
+        (["a?x=1", "a?x=1#part", "a/?x=1"], ["a"]),
+        (["?lang=de", "a"], ["a"]),
+    ],
+    ids=["one-query-on-each", "bare-then-one", "one-then-bare", "empty", "same-twice", "seed"],
+)
+def test_a_query_that_tells_no_two_links_apart_is_dropped(links, expected):
+    assert chapters(_page("M", *links), _SEED) == [f"{_SEED}{x}" for x in expected]
+
+
+@pytest.mark.parametrize(
+    ("links", "expected"),
+    [
+        (["?page=intro", "?page=setup", "?print=true"], ["?page=intro", "?page=setup"]),
+        (["?page=intro", "?page=setup", "?do=edit", "?do=index"], ["?page=intro", "?page=setup"]),
+        (["?page=intro&action=edit", "?page=intro", "?page=setup"], ["?page=intro", "?page=setup"]),
+        (["?page=2"], []),
+        (["?page=intro", "?page=intro#top", "?page=setup&action=edit"], []),
+        (["?page=intro&lang=en", "?page=setup&lang=en"], []),
+        (["?ch=1", "?ch=2"], []),
+        (["?Page=1", "?Page=2"], []),
+        (["?lang=en", "?lang=de", "?lang=fr"], []),
+    ],
+    ids=[
+        "print-view",
+        "wiki-views",
+        "view-of-a-chapter",
+        "one-value",
+        "one-value-and-a-view",
+        "beside-another-name",
+        "another-name",
+        "another-case",
+        "languages",
+    ],
+)
+def test_a_query_names_a_chapter_only_as_page_alone_and_with_two_values(links, expected):
+    assert chapters(_page("M", *links), _SEED) == [f"{_SEED}{x}" for x in expected]
+
+
+@pytest.mark.parametrize(
+    ("links", "expected"),
+    [
+        (["?page=pr%E9face", "?page=pr%E8face", "?page=r%E9glages"], [0, 1, 2]),
+        (["?page=%E9", "?page=%E8"], [0, 1]),
+        (["?page=%E9", "?page=%C3%A9"], [0, 1]),
+        (["?page=%E9", "?page=%EF%BF%BD"], [0, 1]),
+        (["?page=%E9", "?page=%E9%E8"], [0, 1]),
+        (["?page=%E9", "?page=%5Cxe9"], [0, 1]),
+        (["?page=%C3%A9", "?page=e%CC%81"], [0, 1]),
+        (["?page=%E9", "?page=%e9", "?page=b"], [0, 2]),
+        (["?page=intro&page=setup", "?page=intro", "?page=setup"], [1, 2]),
+        (["?page=intro&page=setup", "?page=faq&page=setup"], []),
+        (["?page=q;a", "?page=q;b"], [0, 1]),
+        (["?page=intro", "?page=%20intro", "?page=intro+"], [0, 1, 2]),
+        (["?page=1", "?page=10", "?page=12"], [0, 1, 2]),
+    ],
+    ids=[
+        "latin-1",
+        "one-byte",
+        "one-letter-in-two-encodings",
+        "a-replacement-character",
+        "a-run-of-bytes",
+        "a-byte-spelled-out",
+        "composed-and-decomposed",
+        "one-byte-written-two-ways",
+        "page-twice-beside-names",
+        "page-twice",
+        "semicolon",
+        "spaces",
+        "digits",
+    ],
+)
+def test_a_name_is_all_that_page_is_given_to_the_byte(links, expected):
+    assert chapters(_page("M", *links), _SEED) == [f"{_SEED}{links[i]}" for i in expected]
+
+
+def _ask(monkeypatch, tmp_path, links, *, encoding="utf-8", charset=None, final=_SEED):
+    """What ``acquire`` asks for on an opening page of ``links`` served in ``encoding``, and the
+    message it refuses with, if it does."""
+    asked = []
+
+    def body(url, **kwargs):
+        asked.append(url)
+        page = _page("M", *links) if url == final else _page(f"Page {len(asked)}")
+        served = page.encode(encoding if url == final else "utf-8")
+        declared = charset if url == final else None
+        return Body(url, served, declared, {"etag": None, "last_modified": None})
+
+    monkeypatch.setattr(http, "fetch_body", body)
+    monkeypatch.setattr(http, "fetch_text", lambda url, **k: (url, body(url).text()))
+    monkeypatch.setattr(http, "polite_sleep", lambda *a, **k: None)
+    try:
+        ChapterCrawlPattern().acquire(final, tmp_path)
+    except InvalidInputError as exc:
+        return asked, str(exc)
+    return asked, None
+
+
+def _refusal(href, final=_SEED):
+    return (
+        f"{final} links {href}, which holds a space, a control character or a character outside "
+        "ASCII — --chapters reads ?page= chapters only from links written without them"
+    )
+
+
+_NAMED = f"{_SEED}?page=intro"
+_JP = "iso-2022-jp"
+
+
+@pytest.mark.parametrize(
+    ("links", "encoding", "charset", "named"),
+    [
+        (["?page=b", "?page=é"], "utf-8", None, r"'?page=\xe9'"),
+        (["?page=b", "?page=é"], "utf-8", "utf-8", r"'?page=\xe9'"),
+        (["?page=caf\xe9", "?page=b"], "latin-1", None, r"'?page=caf\ufffd'"),
+        (["?page=caf\xe9", "?page=b"], "latin-1", "latin-1", r"'?page=caf\xe9'"),
+        (["?page=&eacute;", "?page=b"], "utf-8", None, r"'?page=\xe9'"),
+        (["?page=&#x3042;", "?page=b"], "utf-8", None, r"'?page=\u3042'"),
+        (["?page=pr\xe9f&#x3042;", "?page=b"], "latin-1", "latin-1", r"'?page=pr\xe9f\u3042'"),
+        (["?page=&#339;", "?page=b"], "latin-1", "latin-1", r"'?page=\u0153'"),
+        (["?page=\ufffd", "?page=a"], "utf-8", None, r"'?page=\ufffd'"),
+        (["?page=a&nbsp;", "?page=b"], "utf-8", None, r"'?page=a\xa0'"),
+        (["&nbsp;?page=a", "?page=b"], "utf-8", None, r"'\xa0?page=a'"),
+        (["?page=a\x01", "?page=b"], "utf-8", None, r"'?page=a\x01'"),
+        (["?page=a\x7f", "?page=b"], "utf-8", None, r"'?page=a\x7f'"),
+        (["?page=getting started", "?page=b"], "utf-8", None, "'?page=getting started'"),
+        ([" ?page=a b ", "?page=b"], "utf-8", None, "' ?page=a b '"),
+        (["?page=a\tb", "?page=c"], "utf-8", None, r"'?page=a\tb'"),
+        (["?page=a#日", "?page=b"], "utf-8", None, r"'?page=a#\u65e5'"),
+        (["?page=a", "?lang=日", "?page=b"], "utf-8", None, r"'?lang=\u65e5'"),
+        (["./?page=é", "?page=b"], "utf-8", None, r"'./?page=\xe9'"),
+        (["?page=序章", "?page=設定"], "shift_jis", None, r"'?page=\ufffd\ufffd\ufffd\ufffd'"),
+        (["?page=序章", "?page=設定"], "shift_jis", "shift_jis", r"'?page=\u5e8f\u7ae0'"),
+        (["?page=ィ", "?page=う", "?page=b"], _JP, _JP, r"'?page=\u30a3'"),
+        (["?page=ィ", "?page=う", "?page=b"], _JP, None, r"'?page=\x1b$B%#\x1b(B'"),
+        (["?page=a", "?page=b", "?page=Α"], _JP, None, r"'?page=\x1b$B&!\x1b(B'"),
+        (["?page=é"], "utf-8", None, r"'?page=\xe9'"),
+        (["?page=a", "?page=b c", "?page=é"], "utf-8", None, "'?page=b c'"),
+    ],
+    ids=[
+        "a-letter",
+        "a-letter-declared",
+        "an-unreadable-byte",
+        "a-letter-in-latin-1",
+        "a-letter-by-entity",
+        "a-letter-by-number",
+        "a-letter-the-encoding-lacks",
+        "a-letter-only-browsers-have",
+        "a-replacement-character",
+        "a-no-break-space-last",
+        "a-no-break-space-first",
+        "a-control-last",
+        "a-delete-last",
+        "a-space-inside",
+        "a-space-inside-and-at-the-ends",
+        "a-tab-inside",
+        "a-fragment",
+        "a-view",
+        "by-a-longer-address",
+        "shift-jis",
+        "shift-jis-declared",
+        "iso-2022-jp-declared",
+        "iso-2022-jp",
+        "a-name-whose-bytes-hold-an-ampersand",
+        "one-link-alone",
+        "the-first-of-two",
+    ],
+)
+def test_a_link_by_query_not_in_plain_ascii_refuses_the_manual_before_a_chapter_is_read(
+    tmp_path, monkeypatch, links, encoding, charset, named
+):
+    asked, said = _ask(monkeypatch, tmp_path, links, encoding=encoding, charset=charset)
+
+    assert said == _refusal(named)
+    assert asked == [_SEED]
+
+
+@pytest.mark.parametrize("links", [["?page=a#é", "?page=b"], ["#top", "?lang=é"]])
+def test_a_link_not_in_plain_ascii_refuses_an_opening_page_named_by_query(
+    tmp_path, monkeypatch, links
+):
+    asked, said = _ask(monkeypatch, tmp_path, links, final=_NAMED)
+
+    assert said == _refusal(ascii(next(link for link in links if "é" in link)), _NAMED)
+    assert asked == [_NAMED]
+
+
+@pytest.mark.parametrize(
+    ("links", "final", "expected"),
+    [
+        (["guide.pdf&nbsp;", "?page=a", "?page=b"], _SEED, ["?page=a", "?page=b"]),
+        (["guide.pdf?v=é", "/other/?q=é", "?page=a", "?page=b"], _SEED, ["?page=a", "?page=b"]),
+        (["#café", "?page=a", "?page=b"], _SEED, ["?page=a", "?page=b"]),
+        (["#what? é", "?page=a", "?page=b"], _SEED, ["?page=a", "?page=b"]),
+        (
+            ["#Einführung", "#Getting Started", "", "?page=a", "?page=b"],
+            _NAMED,
+            ["?page=a", "?page=b"],
+        ),
+        (["?page=%E9", "?page=%E8"], _SEED, ["?page=%E9", "?page=%E8"]),
+        (["?page=a+b", "?page=a%20b", "?page=c"], _SEED, ["?page=a+b", "?page=c"]),
+        ([" ?page=a \n", "\t\x0b?page=b\x1c\x1f"], _SEED, ["?page=a", "?page=b"]),
+        (["setup.html", "?page=é", "?page=a b"], _SEED, ["setup.html"]),
+        (["intro.html&nbsp;", "b.html"], _SEED, ["intro.html", "b.html"]),
+    ],
+    ids=[
+        "a-file",
+        "a-file-and-another-folder-by-query",
+        "an-anchor",
+        "an-anchor-that-asks",
+        "anchors-of-an-opening-page-named-by-query",
+        "letters-in-escapes",
+        "one-name-in-two-spellings",
+        "ascii-space-at-the-ends",
+        "beside-another-page",
+        "a-path",
+    ],
+)
+def test_links_that_do_not_refuse_the_manual(tmp_path, monkeypatch, links, final, expected):
+    asked, said = _ask(monkeypatch, tmp_path, links, final=final)
+
+    assert said is None
+    assert asked == [final, *(f"{_SEED}{link}" for link in expected)]
+
+
+def test_a_page_that_links_no_chapter_by_query_is_not_refused_for_how_a_view_is_written(
+    tmp_path, monkeypatch
+):
+    asked, said = _ask(monkeypatch, tmp_path, ["?lang=日本語", "?lang=en"])
+
+    assert said is not None and said.startswith(f"{_SEED} links no page under {_SEED} ")
+    assert asked == [_SEED]
+
+
+@pytest.mark.parametrize("space", list(" \t\n\r\f\x0b\x1c\x1d\x1e\x1f"))
+def test_an_ascii_space_at_the_edge_of_a_link_is_not_its_address(space):
+    paths = _page("M", f"{space}intro.html {space}", "b/")
+    names = _page("M", f"{space}?page=setup {space}", "?page=b")
+
+    assert chapters(paths, _SEED) == [f"{_SEED}intro.html", f"{_SEED}b/"]
+    assert chapters(names, _SEED) == [f"{_SEED}?page=setup", f"{_SEED}?page=b"]
+
+
+def test_the_seeds_own_name_is_told_from_one_that_differs_in_a_byte():
+    links = ["?page=%E9", "?page=%E8"]
+
+    assert chapters(_page("M", *links), f"{_SEED}?page=%E9") == [f"{_SEED}?page=%E8"]
+
+
+def test_the_seeds_own_query_is_one_of_the_values():
+    assert chapters(_page("M", "?page=setup"), f"{_SEED}?page=intro") == [f"{_SEED}?page=setup"]
+
+
+def test_the_same_query_written_twice_is_one_chapter():
+    links = ["?page=1", "?page=2", "?page=1#part", "/manual?page=2"]
+
+    assert chapters(_page("M", *links), _SEED) == [f"{_SEED}?page=1", f"{_SEED}?page=2"]
+
+
+def test_a_seed_named_by_query_is_not_its_own_chapter():
+    seed = f"{_SEED}?page=intro"
+    links = ["?page=intro", "/manual?page=intro#top", "?page=setup", "/manual/"]
+
+    assert chapters(_page("M", *links), seed) == [f"{_SEED}?page=setup", _SEED]
+
+
+def test_beside_query_chapters_a_query_that_names_none_is_dropped():
+    got = chapters(_page("M", "?page=setup", "?print=1"), f"{_SEED}?page=intro")
+
+    assert got == [f"{_SEED}?page=setup", _SEED]
+
+
+def test_a_file_or_error_page_stays_out_whatever_its_query():
+    links = ["guide.pdf?v=1", "guide.pdf?v=2", "404.html?a=1", "404.html?a=2", "kept/"]
+
+    assert chapters(_page("M", *links), _SEED) == [f"{_SEED}kept/"]
+
+
+def test_query_chapters_are_fetched_as_written_and_staged_in_order(tmp_path, monkeypatch):
+    urls = [f"{_H}/manual?page=intro", f"{_H}/manual?page=setup"]
+    pages = {_SEED: _page("Manual", *urls), urls[0]: _page("intro"), urls[1]: _page("setup")}
+    asked = _serve(monkeypatch, pages)
+
+    acq = ChapterCrawlPattern().acquire(_SEED, tmp_path)
+    text, sources = _staged(acq, tmp_path)
+
+    assert sources == [_SEED, *urls]
+    assert asked == [_SEED, "wait", urls[0], "wait", urls[1]]
+    assert (acq.pages, acq.lost, acq.truncated) == (3, 0, False)
+    assert "Body of intro." in text and "Body of setup." in text
+
+
+def test_chapters_named_in_latin_1_are_each_staged_and_kept_through_every_command(
+    tmp_path, monkeypatch
+):
+    names = {"pr%E9face": "Foreword", "pr%E8face": "Meadow", "r%E9glages": "Settings"}
+    urls = [f"{_SEED}?page={name}" for name in names]
+    site = {_SEED: _page("Manual", *urls)}
+    site |= {url: _page(title) for url, title in zip(urls, names.values(), strict=True)}
+    asked = _serve(monkeypatch, site)
+    folder = tmp_path / "incoming" / "vendor-manual"
+
+    orchestrate.run_ingest(_SEED, pattern_name="chapter_crawl", keep_raw=True)
+
+    text = (folder / "vendor-manual.html").read_text(encoding="utf-8")
+    assert re.findall(r"<!-- source: (\S+) -->", text) == [_SEED, *urls]
+    assert [text.count(f"Body of {title}. " * 9) for title in names.values()] == [1, 1, 1]
+    assert [url for url in asked if url != "wait"] == [_SEED, *urls]
+    m = manifest.read_manifest(folder)
+    assert m is not None and (m["pages"], m["lost"], m["truncated"]) == (4, 0, False)
+    ledger = read_ledger(folder / "raw")
+    assert ledger is not None and [page.url for page in ledger.pages] == [_SEED, *urls]
+    kept = [raw_io.read_page(raw_io.find(folder / "raw", page.file)) for page in ledger.pages]
+    assert kept == list(site.values())
+    assert renormalize.run_renormalize("vendor-manual")["changed"] is False
+    assert refresh.refresh_slug("vendor-manual")["status"] == "unchanged"
+    site[urls[1]] = _page("Meadow", body="Hay is cut in June. " * 10)
+    assert refresh.refresh_slug("vendor-manual")["status"] == "changed"
+
+
+def test_a_link_by_query_not_in_plain_ascii_written_later_fails_refresh_and_keeps_what_is_staged(
+    tmp_path, monkeypatch
+):
+    urls = [f"{_SEED}?page=intro", f"{_SEED}?page=setup"]
+    site = {_SEED: _page("Manual", *urls), urls[0]: _page("intro"), urls[1]: _page("setup")}
+    _serve(monkeypatch, site)
+    orchestrate.run_ingest(_SEED, pattern_name="chapter_crawl")
+    folder = tmp_path / "incoming" / "vendor-manual"
+    staged = {f.name: f.read_bytes() for f in folder.iterdir()}
+    site[_SEED] = _page("Manual", *urls, "?page=réglages")
+
+    res = refresh.refresh_slug("vendor-manual")
+
+    assert (res["status"], res["detail"]) == ("failed", _refusal(r"'?page=r\xe9glages'"))
+    assert {f.name: f.read_bytes() for f in folder.iterdir()} == staged
+
+
+def test_query_chapters_replay_from_kept_raw(tmp_path, monkeypatch):
+    urls = [f"{_H}/manual?page=intro", f"{_H}/manual?page=setup"]
+    _serve(
+        monkeypatch, {_SEED: _page("M", *urls), urls[0]: _page("intro"), urls[1]: _page("setup")}
+    )
+    orchestrate.run_ingest(_SEED, pattern_name="chapter_crawl", keep_raw=True)
+    monkeypatch.setattr(http, "fetch_text", lambda *a, **k: pytest.fail("fetched"))
+
+    res = renormalize.run_renormalize("vendor-manual")
+
+    assert (res["changed"], res["pages"]) == (False, 3)
+
+
 def test_links_outside_the_main_content_count(tmp_path, monkeypatch):
     """A manual's contents list often sits in the page's navigation."""
     seed = "<html><body><nav><a href='a/'>A</a></nav><main><p>Start here.</p></main></body></html>"
@@ -226,6 +614,52 @@ def test_the_opening_page_is_staged_once_under_both_its_addresses(
     assert _staged(acq, tmp_path)[1] == [_SEED + seed, f"{_SEED}one/", f"{_SEED}two/"]
 
 
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("<html>", "<html><head><meta property='og:url' content='{url}'></head>"),
+        ("<html>", "<html><head><link rel='canonical' href='{url}'></head>"),
+        ("<body>", "<body><nav><a class='here' href='{url}'>This page</a></nav>"),
+        (
+            "<p>Start here</p>",
+            "<p>Start here</p><p><a href='#top'>Top</a> <a href='?big=1'>Big</a></p>",
+        ),
+    ],
+    ids=["og-url", "canonical", "active-menu-item", "links-of-its-own"],
+)
+def test_the_opening_page_is_staged_once_when_only_its_address_shows(
+    tmp_path, monkeypatch, before, after
+):
+    urls = [_SEED, *(f"{_H}/manual?page={x}" for x in ("intro", "one", "two"))]
+    entries = [f'<a href="{u}">{u[-5:]}</a>' for u in urls[1:]]
+    opening = _beside_contents("What is inside", entries, "<p>Start here</p>")
+    served = {u: opening.replace(before, after.format(url=u)) for u in urls[:2]}
+    assert opening not in served.values()
+    for url, text in zip(urls[2:], ("Press play.", "Press stop."), strict=True):
+        served[url] = _beside_contents("What is inside", entries, f"<p>{text}</p>")
+    _serve(monkeypatch, served)
+
+    acq = ChapterCrawlPattern().acquire(_SEED, tmp_path)
+
+    assert (acq.pages, acq.lost) == (3, 0)
+    assert _staged(acq, tmp_path)[1] == [_SEED, urls[2], urls[3]]
+
+
+def test_a_chapter_that_says_more_than_the_opening_page_is_staged(tmp_path, monkeypatch):
+    urls = [f"{_SEED}{x}/" for x in ("intro", "one", "two")]
+    entries = [f'<a href="{u}">{u[-5:]}</a>' for u in urls]
+    texts = ("<p>Start here</p><p>And then here.</p>", "<p>Press play.</p>", "<p>Press stop.</p>")
+    served = {_SEED: _beside_contents("What is inside", entries, "<p>Start here</p>")}
+    served |= {
+        u: _beside_contents("What is inside", entries, t) for u, t in zip(urls, texts, strict=True)
+    }
+    _serve(monkeypatch, served)
+
+    acq = ChapterCrawlPattern().acquire(_SEED, tmp_path)
+
+    assert _staged(acq, tmp_path)[1] == [_SEED, *urls]
+
+
 def test_a_chapter_redirecting_out_of_scope_is_skipped(tmp_path, monkeypatch):
     pages = _manual("one", "two") | {f"{_H}/login/": _page("login")}
     _serve(monkeypatch, pages, redirects={f"{_SEED}two/": f"{_H}/login/"})
@@ -253,7 +687,9 @@ def test_the_page_cap_counts_the_seed_and_marks_the_crawl_truncated(
     [
         (_SEED, _page("M", "/blog/"), _SEED),
         (f"{_H}/docs/m", _page("M", "#a", "/blog/"), f"{_H}/docs/"),
+        (_SEED, _page("M", "?do=edit", "?do=revisions", "?do=index", "?rev=16284"), _SEED),
     ],
+    ids=["elsewhere", "itself", "its-own-views"],
 )
 def test_a_seed_linking_no_chapter_is_refused_naming_the_scope(
     tmp_path, monkeypatch, seed, page, said

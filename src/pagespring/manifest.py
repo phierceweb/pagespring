@@ -14,7 +14,7 @@ from pagespring import __version__
 
 MANIFEST_NAME = "manifest.json"
 # Post-v1 keys are NotRequired — read them with .get, older files lack them.
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 
 class Manifest(TypedDict):
@@ -30,6 +30,7 @@ class Manifest(TypedDict):
     slug: str
     kind: str
     title: NotRequired[str | None]  # acquire-time source title; read via .get (v1 files lack it)
+    title_given: NotRequired[bool]  # the operator named the manual; refresh keeps that title
     etag: NotRequired[str | None]  # response validators from single-fetch acquires
     last_modified: NotRequired[str | None]
     truncated: NotRequired[bool]  # the crawl stopped short — the deliverable is partial
@@ -73,6 +74,7 @@ def build_manifest(
     images: int,
     ingested_at: str,
     title: str | None = None,
+    title_given: bool = False,
     etag: str | None = None,
     last_modified: str | None = None,
     truncated: bool = False,
@@ -93,6 +95,7 @@ def build_manifest(
         "slug": slug,
         "kind": kind,
         "title": title,
+        "title_given": title_given,
         "etag": etag,
         "last_modified": last_modified,
         "truncated": truncated,
@@ -122,6 +125,16 @@ def stamp_normalized(record: Manifest, route: str | None) -> bool:
     else:
         record["route"] = route
     return (record.get("normalized_by"), record.get("route")) != before
+
+
+def retitle(record: Manifest, given: str | None, acquired: str | None) -> bool:
+    """Record a ``given`` title, or put ``acquired`` back over one given before; whether it changed.
+    A record with neither is left as it is."""
+    if given is None and not record.get("title_given"):
+        return False
+    before = (record.get("title"), record.get("title_given"))
+    record["title"], record["title_given"] = (given or acquired), given is not None
+    return (record["title"], record["title_given"]) != before
 
 
 def write_manifest(slug_dir: Path, manifest: Manifest) -> Path:

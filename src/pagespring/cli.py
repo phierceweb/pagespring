@@ -11,7 +11,7 @@ from pw_foundation.exceptions import ClientError, InvalidInputError
 from pagespring._cli_corpus import audit_cmd, compact_raw, refresh, status
 from pagespring._cli_ingest import ingest, localize, renormalize
 from pagespring.patterns._detect import detect
-from pagespring.registry import PATTERNS, classify
+from pagespring.registry import OPT_IN_OPTIONS, PATTERNS, classify
 
 app = create_cli(
     "pagespring",
@@ -27,9 +27,9 @@ app.command("compact-raw")(compact_raw)
 
 @app.command()
 def patterns() -> None:
-    """List the registered source patterns, in match order."""
+    """List the registered source patterns, in match order. No URL matches an opt-in one."""
     for p in PATTERNS:
-        typer.echo(p.name)
+        typer.echo(f"{p.name}  (opt-in: ingest {OPT_IN_OPTIONS[p.name]})" if p.opt_in else p.name)
 
 
 @app.command("classify")

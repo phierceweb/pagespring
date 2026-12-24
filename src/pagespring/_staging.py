@@ -14,6 +14,7 @@ from pw_foundation.utils.io import atomic_write_bytes
 
 from pagespring import _image_cache, images, manifest
 from pagespring._integrity import deliverable_intact, usable
+from pagespring._reingest import options
 from pagespring.base import IMAGES_DIR
 from pagespring.config import cfg
 
@@ -80,6 +81,8 @@ def _guard_slug(
     truncated: bool,
     single_fetch: bool,
     protected: bool = False,
+    pattern: str | None = None,
+    title: str | None = None,
 ) -> bool:
     """Refuse to stage ``url`` over what ``incoming_dir`` holds; return whether staging takes the
     slug over from a different manual. A ``protected`` slug is never taken over."""
@@ -117,27 +120,31 @@ def _guard_slug(
             truncated=truncated,
             single_fetch=single_fetch,
             holds_raw=(incoming_dir / "raw").is_dir(),
+            pattern=pattern,
+            title=title,
         )
     return takeover
 
 
 def _refuse_collapse(
-    held: object,
+    held: manifest.Manifest | None,
     pages: int | None,
     *,
     slug: str,
     truncated: bool = False,
     single_fetch: bool = False,
     holds_raw: bool = False,
+    pattern: str | None = None,
+    title: str | None = None,
 ) -> None:
     """Refuse a same-source re-crawl that found a fraction of the staged pages (a changed source
     still normalizes to a shell); a crawl that stopped short never replaces a larger complete one."""
-    held_pages = held.get("pages") if isinstance(held, dict) else None
-    if not isinstance(held_pages, int) or pages is None:
+    held_pages = held.get("pages") if held is not None else None
+    if held is None or not isinstance(held_pages, int) or pages is None:
         return
-    flags = "--replace --keep-raw" if holds_raw else "--replace"
-    accept = f"Nothing was staged; re-ingest with --slug {slug} {flags} to accept it."
-    held_truncated = isinstance(held, dict) and bool(held.get("truncated"))
+    flags = [f"--slug {slug}", "--replace", *(["--keep-raw"] if holds_raw else [])]
+    accept = f"Nothing was staged; re-ingest{options(pattern, title, *flags)} to accept it."
+    held_truncated = bool(held.get("truncated"))
     if truncated and pages < held_pages and not held_truncated:
         raise InvalidInputError(
             f"{slug}: the re-crawl stopped short with {pages} pages, but the "

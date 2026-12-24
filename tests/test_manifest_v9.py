@@ -59,10 +59,6 @@ def _age(tmp_path, *, drop=("route", "normalized_by")):
     manifest.write_manifest(tmp_path / "incoming" / "app", m)
 
 
-def test_the_schema_is_nine():
-    assert manifest.SCHEMA_VERSION == 9
-
-
 @pytest.mark.parametrize(
     ("before", "route", "after", "changed"),
     [

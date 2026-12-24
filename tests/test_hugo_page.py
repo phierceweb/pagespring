@@ -1,5 +1,7 @@
 """_hugo_page — one Hugo page's content fragment, sidebar and kind."""
 
+import itertools
+
 import pytest
 from bs4 import BeautifulSoup
 
@@ -211,6 +213,55 @@ def test_a_stamped_page_is_empty_only_without_its_heading(heading, empty):
     frag = _extracted(_stamped_page(f'{heading}<div class="lastmod">Product 4.0.0</div>'))
     assert heading in frag and "lastmod" not in frag
     assert _hugo_page.is_empty(frag) is empty
+
+
+_SEARCH = '<div id="tipue_search_content">{}</div>'
+
+
+@pytest.mark.parametrize(
+    ("wrapper", "expected"),
+    [
+        (f"<h1>Search Results </h1>{_SEARCH.format('')}", True),
+        (f"<h1>Search</h1><h2>Results</h2>{_SEARCH.format(' ')}", True),
+        (f"<h1>Search Results</h1><p>Type a word.</p>{_SEARCH.format('')}", False),
+        (f"<h1>Search Results</h1>{_SEARCH.format('<p>Three pages found.</p>')}", False),
+        (f"<h1>Search Results</h1>{_SEARCH.format('<img src=hit.png>')}", False),
+        (f"<h1>Search Results</h1><img src='shot.png'>{_SEARCH.format('')}", False),
+        ("<h1>Search Results</h1>", False),
+        ("<h1>License</h1><p>Tipue Search, tipue_search_content.</p>", False),
+    ],
+    ids=[
+        "as-served",
+        "two-headings",
+        "text-beside",
+        "filled",
+        "image-in",
+        "image-beside",
+        "no-box",
+        "named",
+    ],
+)
+def test_a_search_page_is_an_unfilled_results_box_under_headings_alone(wrapper, expected):
+    frag = _extracted(_stamped_page(wrapper))
+
+    assert _hugo_page.is_search_page(frag) is expected
+    assert _hugo_page.is_empty(frag) is False
+
+
+def test_every_mix_of_results_box_heading_and_other_content_is_read_by_what_shows():
+    fills = {"": False, " \n": False, "<p></p>": False}
+    fills |= {"Found it.": True, "<h4>Hit</h4>": True, "<svg></svg>": True}
+    beside = {"": False, "<p> </p>": False, "<p>Body.</p>": True, "<iframe src='x'></iframe>": True}
+    boxes = [(), *((a,) for a in fills), *((a, b) for a in fills for b in fills)]
+    for box, headings, other in itertools.product(
+        boxes, ("", "<h1>S</h1>", "<h1>S</h1><h6>R</h6>"), beside
+    ):
+        body = headings + "".join(_SEARCH.format(b) for b in box) + other
+        shown = any(fills[b] for b in box) or beside[other]
+
+        got = _hugo_page.is_search_page(f"<main><div>{body}</div></main>")
+
+        assert got is (bool(box) and not shown), body
 
 
 @pytest.mark.parametrize(

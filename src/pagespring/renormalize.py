@@ -12,10 +12,12 @@ from pw_foundation.log import get_logger
 
 from pagespring import _image_cache, manifest
 from pagespring._integrity import deliverable_intact, local_image_refs, read_usable
+from pagespring._reingest import with_options
 from pagespring._staging import _stage_file, stage_bundled_images
 from pagespring.base import IMAGES_DIR, AcquireResult, SourceKind
 from pagespring.orchestrate import EmptyOutputError
 from pagespring.paths import slug_dir
+from pagespring.patterns._raw_ledger import UnreadableLedgerError
 from pagespring.registry import pattern_by_name
 
 log = get_logger(__name__)
@@ -48,8 +50,8 @@ def run_renormalize(slug: str) -> RenormalizeResult:
     raw_src = incoming_dir / "raw"
     if not raw_src.is_dir() or not m.get("kept_raw", True):
         raise PreconditionError(
-            f"no complete raw/ kept for {incoming_dir}/ — re-ingest with --keep-raw "
-            "to enable renormalize"
+            f"no complete raw/ kept for {incoming_dir}/ "
+            f"— re-ingest{with_options(m, '--keep-raw')} to enable renormalize"
         )
     pattern = pattern_by_name(m["pattern"])
     if pattern is None:
@@ -70,7 +72,10 @@ def run_renormalize(slug: str) -> RenormalizeResult:
             title=m.get("title"),  # absent in schema-v1 manifests → slug-fallback heading
             lost=m.get("lost") or 0,
         )
-        clean = pattern.normalize(acq, work)
+        try:
+            clean = pattern.normalize(acq, work)
+        except UnreadableLedgerError as exc:
+            raise PreconditionError(f"{exc} — re-ingest{with_options(m, '--keep-raw')}") from None
         if not clean.exists() or clean.stat().st_size == 0:
             raise EmptyOutputError(slug)
 

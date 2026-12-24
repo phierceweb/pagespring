@@ -559,16 +559,13 @@ def test_refresh_all_with_patterns_reads_the_directory_it_refreshes(tmp_path, mo
     assert seen == []
 
 
-@pytest.mark.parametrize(("opt_in", "named"), [(True, "fake"), (False, None)])
-def test_refresh_names_the_recorded_pattern_only_when_it_is_opt_in(
-    tmp_path, monkeypatch, opt_in, named
-):
+@pytest.mark.parametrize("name", ["chapter_crawl", "single_page", "docs_probe", "gone"])
+def test_refresh_names_the_recorded_pattern_only_when_it_is_opt_in(tmp_path, monkeypatch, name):
     """No URL classifies to an opt-in pattern, so a refresh that re-classified would switch it."""
     p = _BodyPattern()
-    p.opt_in = opt_in
+    p.name = name
     monkeypatch.setattr(orchestrate, "classify", lambda url: p)
     orchestrate.run_ingest("https://docs.example.com/foo")
-    monkeypatch.setattr(refresh, "pattern_by_name", lambda name: p)
     asked = {}
 
     def run(url, **kwargs):
@@ -578,4 +575,4 @@ def test_refresh_names_the_recorded_pattern_only_when_it_is_opt_in(
     monkeypatch.setattr(refresh, "run_ingest", run)
 
     assert refresh.refresh_slug("fakeapp")["status"] == "changed"
-    assert asked.get("pattern_name") == named
+    assert asked["pattern_name"] == (name if name in ("chapter_crawl", "single_page") else None)

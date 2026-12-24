@@ -79,13 +79,22 @@ def run_ingest(
     replace: bool = False,
     protected_slugs: Collection[str] = (),
     pattern_name: str | None = None,
+    title: str | None = None,
 ) -> IngestResult:
-    """Acquire and normalize ``url``, by ``pattern_name`` or its classified pattern, into
-    ``incoming/<slug>/``. ``if_changed`` still crawls; protected slugs resist ``replace``."""
+    """Acquire and normalize ``url`` by ``pattern_name`` or its classified pattern into ``incoming/``,
+    named ``title`` if given. ``if_changed`` still crawls; protected slugs resist ``replace``."""
     pattern = classify(url) if pattern_name is None else pattern_by_name(pattern_name)
     if pattern is None:
         named = f"no registered pattern named {pattern_name!r}"
         raise NoPatternError(url if pattern_name is None else named)
+    if title is not None:
+        title = " ".join(title.split())
+        if not title:
+            raise InvalidInputError("--title is blank: give the manual's name, or leave it out")
+        try:
+            title.encode()
+        except UnicodeEncodeError:  # a byte the command line could not read
+            raise InvalidInputError(f"--title is not UTF-8: {title!a}") from None
 
     work = Path(mkdtemp(prefix="pagespring-"))
     try:
@@ -108,6 +117,9 @@ def run_ingest(
                     f"{pattern.name} derived an unusable slug {acq.slug!r} from {url!r}"
                 )
         acq.slug = folded
+        acquired_title = acq.title
+        if title is not None:
+            acq.title = title
         clean = pattern.normalize(acq, work)
         if not clean.exists() or clean.stat().st_size == 0:
             raise EmptyOutputError(url)
@@ -130,6 +142,7 @@ def run_ingest(
             # match the old ones. A record older than the validator fields keeps its shape.
             fresh = (acq.etag, acq.last_modified)
             stale = manifest.stamp_normalized(prior, acq.route)
+            stale |= manifest.retitle(prior, title, acquired_title)
             if "etag" in prior and (prior.get("etag"), prior.get("last_modified")) != fresh:
                 prior["etag"], prior["last_modified"] = acq.etag, acq.last_modified
                 stale = True
@@ -163,6 +176,8 @@ def run_ingest(
             truncated=acq.truncated,
             single_fetch=pattern.single_fetch,
             protected=acq.slug in protected_slugs,
+            pattern=pattern.name if pattern.opt_in else None,
+            title=title,
         )
         incoming_dir.mkdir(parents=True, exist_ok=True)
         # Stage as <slug>.<ext> regardless of what normalize called the file —
@@ -183,6 +198,7 @@ def run_ingest(
             images=0,
             ingested_at=now_iso(),
             title=acq.title,
+            title_given=title is not None,
             etag=acq.etag,
             last_modified=acq.last_modified,
             truncated=acq.truncated,

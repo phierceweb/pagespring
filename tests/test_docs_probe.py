@@ -10,6 +10,7 @@ from pagespring import http
 from pagespring.base import AcquireResult
 from pagespring.patterns import _detect, _docusaurus, _hugo, _mkdocs, _sphinx, docs_probe, gitbook
 from pagespring.patterns.docs_probe import DocsProbePattern
+from pagespring.registry import OPT_IN_OPTIONS
 
 _MKDOCS_HOME = (
     '<html><head><meta name="generator" content="mkdocs-1.6.1"><title>M</title></head></html>'
@@ -232,8 +233,9 @@ def test_soft_404_search_index_is_not_mistaken_for_mkdocs(tmp_path, monkeypatch)
 
     monkeypatch.setattr(http, "fetch_text", fetch)
 
-    with pytest.raises(InvalidInputError, match="unrecognized docs site"):
+    with pytest.raises(InvalidInputError, match="unrecognized docs site") as refused:
         DocsProbePattern().acquire("https://www.vendor.example/manuals/x/welcome.html", tmp_path)
+    assert all(f"`ingest {option}`" in str(refused.value) for option in OPT_IN_OPTIONS.values())
 
 
 def test_clickhelp_is_detected_without_a_generator_meta(tmp_path, monkeypatch):

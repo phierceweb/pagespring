@@ -13,6 +13,7 @@ from pagespring import _unrendered, manifest
 from pagespring._integrity import image_pass_ran, integrity, local_refs_in_prose, usable
 from pagespring._page_edges import repeated_edge_blocks
 from pagespring._prose import prose
+from pagespring._reingest import with_options
 from pagespring._staging import source_key
 from pagespring.config import cfg
 from pagespring.images import remote_image_starts, unfetched_refs
@@ -67,7 +68,7 @@ def _sha_findings(incoming_dir: Path, m: manifest.Manifest, doc_text: str) -> li
                 "sha_unverified",
                 "warning",
                 "localized deliverable carries no localized_sha256 — integrity "
-                "unverifiable; re-ingest with --download-images to record one",
+                f"unverifiable; re-ingest{with_options(m, '--download-images')} to record one",
             )
         ]
     return []
@@ -90,15 +91,27 @@ def audit_slug(slug: str) -> list[Finding]:
             _f(
                 "manifest_missing",
                 "error",
-                f"manifest.json in {incoming_dir}/ is missing required fields — re-ingest",
+                f"manifest.json in {incoming_dir}/ is missing required fields — re-ingest{with_options(m)}",
             )
         ]
 
     deliverable = incoming_dir / m["deliverable"]
     if not deliverable.exists():
-        return [_f("deliverable_missing", "error", f"{m['deliverable']} is gone — re-ingest")]
+        return [
+            _f(
+                "deliverable_missing",
+                "error",
+                f"{m['deliverable']} is gone — re-ingest{with_options(m)}",
+            )
+        ]
     if deliverable.stat().st_size == 0:
-        return [_f("deliverable_empty", "error", f"{m['deliverable']} is 0 bytes — re-ingest")]
+        return [
+            _f(
+                "deliverable_empty",
+                "error",
+                f"{m['deliverable']} is 0 bytes — re-ingest{with_options(m)}",
+            )
+        ]
 
     doc_text = (
         deliverable.read_text(encoding="utf-8", errors="replace")
@@ -137,7 +150,7 @@ def audit_slug(slug: str) -> list[Finding]:
                 "pages_lost",
                 "error",
                 f"{lost} of {staged + lost} discovered page(s) never staged ({share}) — "
-                "the source threw errors mid-crawl; re-ingest",
+                f"the source threw errors mid-crawl; re-ingest{with_options(m)}",
             )
         )
 
@@ -206,7 +219,8 @@ def audit_slug(slug: str) -> list[Finding]:
                     "broken_image_ref",
                     "error",
                     f"{len(dangling)} local image ref(s) point at missing files "
-                    f"(e.g. {dangling[0]}) — re-ingest and re-localize to restore lost files; "
+                    f"(e.g. {dangling[0]}) — re-ingest{with_options(m)} and re-localize to restore "
+                    "lost files; "
                     "neither helps where the source itself lacks the file",
                 )
             )

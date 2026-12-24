@@ -52,6 +52,11 @@ class _Seed:
         return f"<main><ul>{items}</ul>{''.join(f'<p>{chr(10)}{s} </p>' for s in said)}</main>"
 
 
+def _served(url: str, body: str) -> str:
+    """``body`` as the site serves it at ``url``, which the head names."""
+    return f'<html><head><meta property="og:url" content="{url}"></head><body>{body}</body></html>'
+
+
 def _kept_block(kind: str, word: _Words, seed: _Seed, r: random.Random) -> str:
     """A block of the chapter's own, or one the seed or the other chapters lack."""
     listed = list(seed.entries)
@@ -142,15 +147,24 @@ def test_generated_chapters_lose_the_contents_list_and_nothing_else():
             pages.append(f"<html><body><main>{''.join(b for _, b in blocks)}</main></body></html>")
             expected.append([w for kept, b in blocks if kept for w in _WORD_RE.findall(b)])
 
-        opening = seed.page()
+        opening = _served(_SEED, seed.page())
         manual = [(_SEED, opening), *((f"{_SEED}c{c}/", p) for c, p in enumerate(pages))]
-        extract = _extractor(manual)
+        second = r.choice([f"{_SEED}?page=intro", f"{_SEED}index.html"])
+        crawled = list(manual)
+        if again := r.random() < 0.5:
+            crawled.insert(r.randint(1, 4), (second, _served(second, seed.page())))
+        extract = _extractor(crawled)
 
         staged = _WORD_RE.findall(extract(opening, _SEED) or "")
         for (url, page), words in zip(manual[1:], expected, strict=True):
             out = _WORD_RE.findall(extract(page, url) or "")
             assert out == words, (n, url, page)
             assert Counter(_WORD_RE.findall(page)) - Counter(out) <= Counter(staged), (n, url)
+        assert extract(_served(second, seed.page()), second) == extract(opening, _SEED), n
+        more = word()
+        longer = _served(second, f"{seed.page()}<p>{more}</p>".replace("</main><p>", "<p>"))
+        assert more in (extract(longer, second) or ""), n
+        seen["the opening page twice"] += again
         seen.update(k for chosen in kinds for k in chosen)
         seen[f"{near} on every chapter"] += 1
         seen["own list"] += own_list
@@ -219,7 +233,7 @@ def test_generated_chapters_outlast_a_longer_contents_list_beside_them():
 
 
 def test_the_seed_page_keeps_its_own_list():
-    page = "<main><ul><li><a href='a/'>A</a></li><li><a href='b/'>B</a></li></ul></main>"
+    page = "<main>\n<ul><li><a href='a/'>A</a></li><li><a href='b/'>B</a></li></ul>\n</main>"
     chapters = [(f"{_SEED}{c}/", page.replace("href='", "href='../")) for c in "ab"]
     extract = _extractor([(_SEED, page), *chapters])
 

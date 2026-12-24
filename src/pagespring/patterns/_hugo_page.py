@@ -1,5 +1,5 @@
 """One Hugo page: its content fragment (``<main>``, Docsy's ``div.td-content`` inside it), its
-sidebar's reading order, and whether it is a generated, list or empty page."""
+sidebar's reading order, and whether it is a generated, list, search or empty page."""
 
 from __future__ import annotations
 
@@ -43,6 +43,8 @@ _SIDEBAR_CSS = "nav.td-sidebar-nav, aside.book-menu, aside.gdoc-nav, div.drawer,
 # Hugo Book's `layout: book` renders every subsection into one page.
 _WHOLE_SECTION_CLASS = "book-layout-book"
 _MEDIA = ("img", "svg", "video", "iframe")
+# Tipue Search fills this box in the browser.
+_SEARCH_RESULTS_CSS = "#tipue_search_content"
 _HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
 
 
@@ -88,6 +90,17 @@ def _shows_nothing(root: Tag) -> bool:
 def is_empty(fragment: str) -> bool:
     """True when ``fragment`` shows a reader nothing: no text and no media."""
     return _shows_nothing(parse_html(fragment))
+
+
+def is_search_page(fragment: str) -> bool:
+    """True for the site's own search page: a results box nothing has filled, under headings alone."""
+    root = parse_html(fragment)
+    results = root.select(_SEARCH_RESULTS_CSS)
+    if not results or not all(_shows_nothing(box) for box in results):
+        return False
+    for heading in root.find_all(_HEADINGS):
+        heading.decompose()
+    return _shows_nothing(root)
 
 
 def _entry_target(article: Tag, page_url: str) -> str | None:

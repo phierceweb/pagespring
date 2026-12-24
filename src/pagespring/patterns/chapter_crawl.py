@@ -7,7 +7,7 @@ import re
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from pathlib import Path
-from urllib.parse import urljoin, urlparse
+from urllib.parse import ParseResult, parse_qsl, urljoin, urlparse
 
 from bs4.element import Tag
 from pw_foundation.exceptions import InvalidInputError
@@ -31,6 +31,7 @@ _FILE_RE = re.compile(
     re.I,
 )
 _CONTENTS_LINK_PCT = 90
+_PRINTABLE_RE = re.compile(r"[\x21-\x7e]*")
 
 
 def _scope(final: str) -> str:
@@ -39,25 +40,65 @@ def _scope(final: str) -> str:
     return f"{p.scheme}://{p.netloc}{p.path.rpartition('/')[0]}/"
 
 
+def _plain(href: str) -> bool:
+    """Whether ``href`` is one address however its page is decoded and its ends are trimmed."""
+    return href.isascii() and _PRINTABLE_RE.fullmatch(href.strip()) is not None
+
+
 def _chapters(html: str, final: str) -> list[str]:
-    """The pages under the seed's scope that the seed links, in document order."""
+    """The pages under the seed's scope that the seed links, in document order, without queries; where
+    it links no page but itself, those it names as ``?page=``."""
     base = _scope(final)
-    found: list[str] = []
+    links: list[ParseResult] = []
+    unread: str | None = None
     for a in parse_html(html).find_all("a", href=True):
+        href = str(a["href"])
         try:
-            link = urlparse(urljoin(final, str(a["href"]).strip()))
+            link = urlparse(urljoin(final, href.strip()))._replace(fragment="")
         except ValueError:  # a malformed host
             continue
-        url = link._replace(query="", fragment="").geturl()
+        url = link.geturl()
         if (
             link.scheme in ("http", "https")
             and _sitemap.under(url, base)
-            and _sitemap.page_key(url) != _sitemap.page_key(final)
             and not _sitemap.is_error_page(url)
             and not _FILE_RE.search(link.path)
         ):
-            found.append(url)
-    return _sitemap.unique(found)
+            links.append(link)
+            if unread is None and "?" in href.partition("#")[0] and not _plain(href):
+                unread = href
+    pages = _sitemap.unique([final, *(link._replace(query="").geturl() for link in links)])
+    # Not both: beside other pages, ``page`` can be a list's page number.
+    if pages[1:]:
+        return pages[1:]
+    if unread is not None and any(_page_name(link.query) is not None for link in links):
+        raise InvalidInputError(
+            f"{final} links {unread!a}, which holds a space, a control character or a character "
+            "outside ASCII — --chapters reads ?page= chapters only from links written without them"
+        )
+    return _named_by_query(links, urlparse(final))
+
+
+def _page_name(query: str) -> str | None:
+    """What a query that gives ``page`` once and nothing else calls the page."""
+    # By default every byte that is not UTF-8 is read as one character, and two names as one.
+    pairs = parse_qsl(query, keep_blank_values=True, errors="surrogateescape")
+    return pairs[0][1] if [key for key, _ in pairs] == ["page"] else None
+
+
+def _named_by_query(links: Sequence[ParseResult], seed: ParseResult) -> list[str]:
+    """The pages that ``links`` to the seed's address name as ``?page=<name>`` alone, where they and
+    the seed give two names. Any other parameter can be a view: a wiki's ``do``, a ``lang``."""
+    own, *names = [_page_name(link.query) for link in [seed, *links]]
+    if len({own, *names} - {None}) < 2:
+        return []
+    seen = {own}
+    found: list[str] = []
+    for link, name in zip(links, names, strict=True):
+        if name not in seen:
+            seen.add(name)
+            found.append((link if name is not None else link._replace(query="")).geturl())
+    return found
 
 
 def _target(a: Tag, page_url: str) -> str:
@@ -99,18 +140,24 @@ def _lists(
             yield el, (targets, texts)
 
 
+def _body(page: Tag) -> str:
+    """What a page serves apart from its ``<head>``, which can name the address it was read at."""
+    return str(page.find("body") or page)
+
+
 def _extractor(pages: Sequence[tuple[str, str]]) -> _sitemap.Extract:
     """Main-content extraction for a manual's ``(url, html)`` pages, the seed first: a list that the
     staged seed and two chapters or more have is left to the seed."""
     (seed_url, seed_html), *chapters = pages
     opening = _readable.without_chrome(seed_html)
     links, texts = {_target(a, seed_url) for a in opening.select("a[href]")}, set(_texts(opening))
+    opening_body = _body(opening)
     seed = _readable.extract_node(opening, seed_url)
+    seed_fragment = str(seed) if seed is not None else None
     listed = {_target(a, seed_url) for a in seed.select("a[href]")} if seed else set()
     said = set(_texts(seed)) if seed else set()
 
-    def main(html: str, page_url: str) -> Tag | None:
-        page = _readable.without_chrome(html)
+    def main(page: Tag, page_url: str) -> Tag | None:
         # The section numbers of a long contents list can outweigh the chapter beside it. Searched
         # for only if ``main_content`` reads it: the search is slow on a page of unclosed items.
         aside = (el for el, _ in _lists(page, page_url, links, texts))
@@ -118,13 +165,14 @@ def _extractor(pages: Sequence[tuple[str, str]]) -> _sitemap.Extract:
 
     carried: Counter[tuple[tuple[str, ...], tuple[str, ...]]] = Counter()
     for url, html in chapters:
-        if chapter := main(html, url):
+        if chapter := main(_readable.without_chrome(html), url):
             carried.update({found for _, found in _lists(chapter, url, listed, said)})
 
     def extract(html: str, page_url: str) -> str | None:
-        if html == seed_html:  # by content, for a seed that has two addresses
-            return _readable.extract_main(html, page_url)
-        node = main(html, page_url)
+        page = _readable.without_chrome(html)
+        if _body(page) == opening_body:  # by content, for a seed that has two addresses
+            return seed_fragment
+        node = main(page, page_url)
         if node is None:
             return None
         for el, found in _lists(node, page_url, listed, said):
@@ -157,7 +205,8 @@ class ChapterCrawlPattern:
     def acquire(self, url: str, workdir: Path) -> AcquireResult:
         if urlparse(url).scheme not in ("http", "https"):
             raise InvalidInputError(f"--chapters reads an http(s) page, not {url!r}")
-        final, home = http.fetch_text(url)
+        body = http.fetch_body(url)
+        final, home = body.final_url, body.text()
         base = _scope(final)
         chapters = _chapters(home, final)
         if not chapters:

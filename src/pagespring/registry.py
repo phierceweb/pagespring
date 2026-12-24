@@ -18,6 +18,7 @@ from pagespring.patterns.openstax import OpenStaxPattern
 from pagespring.patterns.pdf_url import PdfUrlPattern
 from pagespring.patterns.readthedocs import ReadTheDocsPattern
 from pagespring.patterns.salesforce_knowledge import SalesforceKnowledgePattern
+from pagespring.patterns.single_page import SinglePagePattern
 from pagespring.patterns.sitemap_crawl import SitemapCrawlPattern
 from pagespring.patterns.zendesk_help import ZendeskHelpPattern
 
@@ -36,9 +37,14 @@ PATTERNS: list[Pattern] = [
     ArchiveDownloadPattern(),
     SitemapCrawlPattern(),
     ChapterCrawlPattern(),
+    SinglePagePattern(),
     GitBookPattern(),
     DocsProbePattern(),
 ]
+
+
+# The ``ingest`` option that asks for each opt-in pattern.
+OPT_IN_OPTIONS = {"chapter_crawl": "--chapters", "single_page": "--page"}
 
 
 def classify(url: str) -> Pattern | None:

@@ -49,6 +49,17 @@ def ingest(
         help="Read URL as a hand-built manual's opening page: stage it and the pages it links "
         "under its own folder.",
     ),
+    page: bool = typer.Option(
+        False,
+        "--page",
+        help="Read URL as a manual that is one web page: stage that page alone.",
+    ),
+    title: str = typer.Option(
+        None,
+        "--title",
+        help="Name the manual: its recorded title, in place of the one the source gives. "
+        "refresh keeps it.",
+    ),
     batch: str = typer.Option(
         None,
         "--batch",
@@ -59,8 +70,10 @@ def ingest(
     """Acquire a manual from URL (or each URL in a --batch file) and normalize it into
     incoming/<slug>/."""
     if batch is not None:
-        if url is not None or slug is not None or chapters:
-            typer.echo("--batch takes no URL argument, --slug or --chapters.", err=True)
+        if url is not None or slug is not None or chapters or page or title is not None:
+            typer.echo(
+                "--batch takes no URL argument, --slug, --chapters, --page or --title.", err=True
+            )
             raise typer.Exit(2)
         _ingest_batch(
             Path(batch),
@@ -73,6 +86,9 @@ def ingest(
     if not url:
         typer.echo("Give a URL or --batch <file>.", err=True)
         raise typer.Exit(2)
+    if chapters and page:
+        typer.echo("--chapters and --page read one URL two ways: give one of them.", err=True)
+        raise typer.Exit(2)
     try:
         result = run_ingest(
             url,
@@ -81,7 +97,8 @@ def ingest(
             if_changed=if_changed,
             slug_override=slug,
             replace=replace,
-            pattern_name="chapter_crawl" if chapters else None,
+            pattern_name="chapter_crawl" if chapters else "single_page" if page else None,
+            title=title,
         )
     except NoPatternError:
         typer.echo(

@@ -7,7 +7,7 @@ import random
 import re
 from collections import Counter
 
-from pagespring.patterns._readable import main_content
+from pagespring.patterns._readable import clean, main_content
 from pagespring.patterns._soup import parse_html
 
 
@@ -199,3 +199,44 @@ def test_the_text_of_every_unclosed_item_is_taken():
         said = node.get_text()
         assert all(f"item{i}." in said for i in range(9)), n
         assert "menu" not in said and "foot" not in said, n
+
+
+_HIDDEN = [
+    '<input type="hidden" name="csrf" value="{}">',
+    "<INPUT VALUE={} TYPE=HIDDEN>",
+    "<input value='{}' type='Hidden' />",
+]
+_SHOWN = [
+    '<input type="text" value="{}">',
+    "<input value='{}'>",
+    '<input type="checkbox" name="hidden{}">',
+    "<p>text {}</p>",
+    "text {} ",
+    "<select><option>{}</option></select>",
+]
+
+
+def test_hidden_fields_leave_a_page_as_it_would_be_without_them():
+    fields: Counter[str] = Counter()
+    for n in range(500):
+        r = random.Random(n)
+        with_them = without = ""
+        for i in range(r.randint(1, 12)):
+            hides = r.random() < 0.5
+            piece = r.choice(_HIDDEN if hides else _SHOWN)
+            fields[piece] += 1
+            with_them += piece.format(i)
+            without += "" if hides else piece.format(i)
+            if r.random() < 0.2:
+                tag = r.choice(["form", "div"])
+                with_them, without = (f"<{tag}>{s}</{tag}>" for s in (with_them, without))
+
+        cleaned = []
+        for markup in (with_them, without):
+            main = parse_html(f"<main>{markup}</main>").find("main")
+            clean(main, "https://vendor.example/")
+            cleaned.append(str(main))
+
+        assert cleaned[0] == cleaned[1], (n, with_them)
+        assert cleaned[0].count("<input") == without.lower().count("<input"), (n, with_them)
+    assert min(fields.values()) > 100, fields
