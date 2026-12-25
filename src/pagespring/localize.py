@@ -13,6 +13,7 @@ from pagespring import manifest
 from pagespring._integrity import open_for_image_pass, read_usable
 from pagespring._prose import prose
 from pagespring.paths import slug_dir
+from pagespring.registry import pattern_by_name
 
 log = get_logger(__name__)
 
@@ -28,7 +29,7 @@ class _ImagePass(NamedTuple):
     total: int  # images now in incoming/<slug>/images/
 
 
-def _image_pass(deliverable: Path, incoming_dir: Path, kind: str) -> _ImagePass:
+def _image_pass(deliverable: Path, incoming_dir: Path, m: manifest.Manifest) -> _ImagePass:
     """Localize ``deliverable``'s remote images. Ingest and localize share it: skipping the reuse
     probe and orphan sweep re-downloads every image onto a ``-2`` name on each re-ingest."""
     from pagespring import _image_cache, images
@@ -36,12 +37,13 @@ def _image_pass(deliverable: Path, incoming_dir: Path, kind: str) -> _ImagePass:
     images_dir = incoming_dir / "images"
     # Before anything reads the cache — see normalize_case.
     _image_cache.normalize_case(deliverable, incoming_dir)
-    # On a refresh the deliverable comes back with the same image URLs; anything the
-    # sidecar holds and the server still calls unchanged is re-pointed, not re-fetched.
-    reused = _image_cache.reuse_unchanged(deliverable, incoming_dir)
+    # A refreshed deliverable's refs are remote again; those to a picture already held are
+    # re-pointed, not re-fetched. Only some patterns can say an address never changes.
+    is_fixed = getattr(pattern_by_name(m["pattern"]), "image_is_fixed", None)
+    reused = _image_cache.reuse_unchanged(deliverable, incoming_dir, is_fixed=is_fixed)
     localized = images.download_images(deliverable, images_dir)
     # A code sample's ref is fetched like any other, but one that never lands is not unfinished work.
-    rendered = prose(deliverable.read_text(encoding="utf-8"), kind=kind)
+    rendered = prose(deliverable.read_text(encoding="utf-8"), kind=m["kind"])
     remaining, gone = images.unfetched_refs(rendered, incoming_dir)
     pruned = _image_cache.prune_orphans(deliverable, incoming_dir)
     total = sum(1 for p in images_dir.iterdir() if p.is_file()) if images_dir.exists() else 0
@@ -54,7 +56,7 @@ def _recorded_image_pass(deliverable: Path, incoming_dir: Path, m: manifest.Mani
     open_for_image_pass(incoming_dir, m)
     finished = False
     try:
-        passed = _image_pass(deliverable, incoming_dir, m["kind"])
+        passed = _image_pass(deliverable, incoming_dir, m)
         finished = True
         return passed
     finally:

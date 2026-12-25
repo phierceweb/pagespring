@@ -1,5 +1,6 @@
 # Local hooks run in the project venv (the upstream mirrors won't have our
 # deps/stubs). The .github/workflows/ci.yml job is the unskippable backstop.
+# The test suite is not a hook: it takes minutes. bin/test and CI run it.
 repos:
   - repo: local
     hooks:
@@ -34,10 +35,3 @@ repos:
         language: system
         pass_filenames: false
         always_run: true
-      - id: pytest-fast
-        name: pytest
-        entry: .venv/bin/pytest
-        language: system
-        types: [python]
-        pass_filenames: false
-        args: ["-q"]

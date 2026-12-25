@@ -28,6 +28,10 @@ CRAWL_FAILURES = "crawl_failures.json"
 # (its prefix varies within a guide) or half the crawl re-fetches.
 _TOPIC_TOKEN_RE = re.compile(r"^[a-z]{2,6}(?:[0-9a-f]{6,}|_[a-z0-9]+)$")
 _VERSION_SEG_RE = re.compile(r"^[0-9.]+$")
+# A picture Apple names by id: a changed one gets a new id, never new bytes at this address.
+_ID_IMAGE_RE = re.compile(
+    r"https://ipcdn(?:-web)?\.apple\.com/assets/v2/web/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+)
 
 
 def _parse_apple_url(url: str) -> tuple[str, str | None]:
@@ -164,6 +168,10 @@ class AppleHelpPattern:
         p = urlparse(url)
         host = p.netloc.lower()
         return (host == "support.apple.com" or host.endswith(".apple.com")) and "/guide/" in p.path
+
+    def image_is_fixed(self, url: str) -> bool:
+        """Whether the picture at ``url`` never changes, so one already held needs no re-check."""
+        return _ID_IMAGE_RE.fullmatch(url) is not None
 
     def acquire(self, url: str, workdir: Path) -> AcquireResult:
         slug, platform = _parse_apple_url(url)

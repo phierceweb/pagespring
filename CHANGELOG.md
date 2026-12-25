@@ -4,6 +4,22 @@ All notable changes to **pagespring** are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/); the project aims to follow
 semantic versioning.
 
+## [0.29.0] — 2026-12-25
+
+### Changed
+
+- **`localize` keeps a picture whose address names it by the MD5 of its bytes**, as `help.apple.com` does,
+  without asking the server. When Apple republishes such a guide at new addresses, the pictures already held
+  are reused under the names they have, not downloaded again.
+- **`localize` no longer asks about a held picture at one of Apple's id addresses**, as in the iPhone, iPad and
+  Mac guides. Apple gives a changed picture a new address. `docs/usage.md` says how to fetch a manual's
+  pictures again on purpose.
+- **`localize` re-points the pictures a manual already holds in one rewrite of the file**, which takes minutes
+  off a manual with thousands of them.
+- **Apple guides are read faster** in `ingest`, `refresh` and `renormalize`, with the same result.
+- **Requires pw-core 1.4** (`pw-core[cli]~=1.4.0`), and with it pw-foundation 1.3, which logs a warning when a
+  number setting such as `COLLAPSE_KEEP_PCT` cannot be read. The default is used, as before.
+
 ## [0.28.0] — 2026-12-23
 
 ### Added

@@ -1221,6 +1221,86 @@ def test_localize_images_reuses_unchanged_before_downloading(tmp_path, monkeypat
     assert res["remaining"] == 0
 
 
+_FIXED = "https://ipcdn-web.apple.com/assets/v2/web/0b5f6f2e-93a1-4c52-8f0e-7d1c2a3b4c5d"
+_HELD = b"\x89PNG\r\n\x1a\nheld"
+
+
+def _slug_holding_a_picture(tmp_path, monkeypatch, *, pattern, ref):
+    """A slug whose one ref is ``ref``, holding the picture fetched from ``_FIXED``; also returns
+    the requests its image pass makes."""
+    from pagespring import images
+
+    slug_dir = tmp_path / "incoming" / "bk"
+    _write_manifest(slug_dir, pattern=pattern)
+    (slug_dir / "bk.html").write_text(f'<img src="{ref}">', encoding="utf-8")
+    _seal(slug_dir)
+    (slug_dir / "images").mkdir()
+    (slug_dir / "images" / "held.png").write_bytes(_HELD)
+    images.write_sidecar(
+        slug_dir,
+        [
+            {
+                "local": "held.png",
+                "source_url": _FIXED,
+                "etag": '"h"',
+                "last_modified": None,
+                "sha256": hashlib.sha256(_HELD).hexdigest(),
+                "bytes": len(_HELD),
+            }
+        ],
+    )
+    made: list[tuple[str, str]] = []
+
+    def fetch(url, **kwargs):
+        made.append(("fetch", url))
+        return url, b"\x89PNG\r\n\x1a\nnew", {"etag": None, "last_modified": None}
+
+    monkeypatch.setattr(http, "not_modified", lambda u, **k: made.append(("ask", u)) or True)
+    monkeypatch.setattr(http, "fetch_bytes_meta", fetch)
+    monkeypatch.setattr(http, "polite_sleep", lambda *a, **k: None)
+    return slug_dir, made
+
+
+@pytest.mark.parametrize(
+    "pattern, asked",
+    [("apple_help", []), ("openstax", [("ask", _FIXED)]), ("a_removed_one", [("ask", _FIXED)])],
+)
+def test_localize_asks_about_a_held_picture_unless_its_pattern_calls_it_fixed(
+    tmp_path, monkeypatch, pattern, asked
+):
+    slug_dir, made = _slug_holding_a_picture(tmp_path, monkeypatch, pattern=pattern, ref=_FIXED)
+
+    res = localize.localize_images("bk")
+
+    assert made == asked
+    assert (res["reused"], res["localized"], res["remaining"]) == (1, 0, 0)
+    assert (slug_dir / "bk.html").read_text(encoding="utf-8") == '<img src="images/held.png">'
+
+
+def test_localize_downloads_a_picture_at_a_fixed_address_it_does_not_hold(tmp_path, monkeypatch):
+    new = _FIXED[:-1] + "e"
+    slug_dir, made = _slug_holding_a_picture(tmp_path, monkeypatch, pattern="apple_help", ref=new)
+
+    res = localize.localize_images("bk")
+
+    assert made == [("fetch", new)]
+    assert (res["reused"], res["localized"], res["remaining"]) == (0, 1, 0)
+    [picture] = (slug_dir / "images").iterdir()
+    assert picture.read_bytes() == b"\x89PNG\r\n\x1a\nnew"
+
+
+def test_localize_fetches_a_picture_at_a_fixed_address_whose_file_is_damaged(tmp_path, monkeypatch):
+    slug_dir, made = _slug_holding_a_picture(
+        tmp_path, monkeypatch, pattern="apple_help", ref=_FIXED
+    )
+    (slug_dir / "images" / "held.png").write_bytes(_HELD[:-1])
+
+    res = localize.localize_images("bk")
+
+    assert made == [("fetch", _FIXED)]
+    assert (res["reused"], res["localized"], res["remaining"]) == (0, 1, 0)
+
+
 def test_localize_during_an_outage_keeps_every_cached_image(tmp_path, monkeypatch):
     """Probe and download both fail: the cached file and its provenance must survive
     the pass, not be deleted before a replacement is in hand."""
@@ -1511,6 +1591,36 @@ def test_reingest_with_images_keeps_one_copy_of_each_image(tmp_path, monkeypatch
     assert res["images_downloaded"] == 0, "a reused image is not a download"
     # the deliverable points at the file that is actually there
     assert 'src="images/logo.png"' in (slug_dir / "fakeapp.html").read_text(encoding="utf-8")
+
+
+class _FixedImagePattern(_FakePattern):
+    """A fake recorded under a real pattern's ``name``, with one picture at an Apple id address."""
+
+    def __init__(self, name: str):
+        self.name = name
+
+    def normalize(self, acq, workdir):
+        clean = workdir / f"{acq.slug}.html"
+        clean.write_text(f'<h1>Fake</h1><img src="{_FIXED}">', encoding="utf-8")
+        return clean
+
+
+@pytest.mark.parametrize("name, asked", [("apple_help", []), ("openstax", [_FIXED])])
+def test_reingest_with_images_asks_about_a_held_picture_unless_its_pattern_calls_it_fixed(
+    tmp_path, monkeypatch, name, asked
+):
+    monkeypatch.setattr(orchestrate, "classify", lambda url: _FixedImagePattern(name))
+    _mock_image_fetch(monkeypatch)
+    orchestrate.run_ingest("https://x", download_images=True)
+    made = []
+    fetch = http.fetch_bytes_meta
+    monkeypatch.setattr(http, "fetch_bytes_meta", lambda u, **k: made.append(u) or fetch(u, **k))
+
+    orchestrate.run_ingest("https://x", download_images=True)
+
+    assert made == asked
+    deliverable = tmp_path / "incoming" / "fakeapp" / "fakeapp.html"
+    assert 'src="images/' in deliverable.read_text(encoding="utf-8")
 
 
 def test_ingest_records_the_localized_sha(tmp_path, monkeypatch):

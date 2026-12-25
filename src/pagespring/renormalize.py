@@ -111,7 +111,7 @@ def run_renormalize(slug: str) -> RenormalizeResult:
         # A raw split from an already-localized deliverable refs its own images/ files, which stay.
         refs_local = _refs_unbundled_images(clean, kind=m["kind"])
         # A changed file drops images/: its names would push the next localize onto suffixed names.
-        # A byte-identical replay names the very URLs the cache was fetched from.
+        # A byte-identical replay has the same refs, so the cached pictures still answer them.
         if sha256 != m["sha256"] and not refs_local:
             shutil.rmtree(incoming_dir / IMAGES_DIR, ignore_errors=True)
 

@@ -1,9 +1,11 @@
-"""Upkeep of a slug's ``images/`` cache around a download pass: case-fold names, reuse what the
-server still serves unchanged, prune what the deliverable no longer references."""
+"""Upkeep of a slug's ``images/`` cache around a download pass: case-fold names, reuse the pictures
+already held, prune what the deliverable no longer references."""
 
 from __future__ import annotations
 
+import re
 import urllib.error
+from collections.abc import Callable
 from pathlib import Path
 
 from pw_core.fetch import images as _core
@@ -14,6 +16,7 @@ from pw_foundation.utils.io import atomic_write_bytes, atomic_write_text
 
 from pagespring import http
 from pagespring.images import (
+    _MD_ANY_SCHEME_RE,
     GONE_CODES,
     ImageRecord,
     decode_ref,
@@ -24,6 +27,11 @@ from pagespring.images import (
 )
 
 log = get_logger(__name__)
+
+# A picture its server names by the MD5 of its bytes, at an address with no query.
+_HASH_NAMED_RE = re.compile(r"[^?#]*/([0-9A-Fa-f]{32})(?:\.[A-Za-z0-9]+)?")
+_PLAIN_REF_RE = re.compile(r"""[^\s"'()]+""")
+_SRC_RE = re.compile(r"""((?i:src)=)(["'])((?i:https?)://[^\s"'()]++)\2""")
 
 
 def normalize_case(doc_path: Path, slug_dir: Path) -> int:
@@ -53,49 +61,71 @@ def normalize_case(doc_path: Path, slug_dir: Path) -> int:
     return len(stale)
 
 
-def reuse_unchanged(doc_path: Path, slug_dir: Path) -> int:
-    """Re-point refs at sidecar images the server still serves unchanged, or no longer serves at all;
-    returns how many settled. Otherwise new bytes replace the file in place, or file and ref stay."""
+def _hash_name(url: str) -> str | None:
+    named = _HASH_NAMED_RE.fullmatch(url)
+    return named[1].lower() if named else None
+
+
+def reuse_unchanged(
+    doc_path: Path, slug_dir: Path, *, is_fixed: Callable[[str], bool] | None = None
+) -> int:
+    """Re-point refs at held pictures: unasked if the name is their bytes' hash or ``is_fixed`` says so,
+    else those still served unchanged, served anew (replaced in place) or lost. Returns the count."""
     records = {r["source_url"]: r for r in read_sidecar(slug_dir)}
     if not records:
         return 0
+    by_hash = {name: r for url, r in records.items() if (name := _hash_name(url))}
     images_dir = slug_dir / "images"
-    text = doc_path.read_text(encoding="utf-8")
-    reused = refreshed = 0
+    settled: dict[str, str] = {}
+    refreshed = 0
     for url in remote_image_urls(doc_path):
-        # Probe the decoded URL the sidecar keys on (an `&amp;` ref never matches its validators);
-        # the rewrite below must still match the escaped form the document holds.
+        # The sidecar keys on the decoded URL; the rewrite must match the escaped form in the doc.
         decoded = decode_ref(url)
-        rec = records.get(decoded)
+        name = _hash_name(decoded)
+        rec = records.get(decoded) or (by_hash.get(name) if name else None)
         if rec is None:
             continue
         cached = images_dir / rec["local"]
         # A pass killed before it recorded can leave this record on a file now holding another image.
         if not cached.is_file() or file_sha256(cached) != rec["sha256"]:
             continue
-        unchanged = False
-        if rec["etag"] or rec["last_modified"]:
-            unchanged = http.not_modified(
-                decoded, etag=rec["etag"], last_modified=rec["last_modified"]
-            )
-            http.polite_sleep()
-        if not unchanged:
-            cached_sha = rec["sha256"]
-            if not _refetch_into(rec, images_dir, decoded):
+        if name is None or content_hash(cached.read_bytes(), algo="md5") != name:
+            if rec["source_url"] != decoded:
                 continue
-            if rec["sha256"] != cached_sha:
-                # Saved now: a pass killed later must not leave the new bytes under the old hash.
-                write_sidecar(slug_dir, sorted(records.values(), key=lambda r: r["source_url"]))
-                refreshed += 1
-        # The localizer's anchored rewriter: CDN sizing variants make one URL a prefix of another,
-        # so a bare replace corrupts the longer ref.
-        text = _core._retarget(text, url, f"images/{rec['local']}")
-        reused += 1
-    if reused:
+            unchanged = is_fixed is not None and is_fixed(decoded)
+            if not unchanged and (rec["etag"] or rec["last_modified"]):
+                unchanged = http.not_modified(
+                    decoded, etag=rec["etag"], last_modified=rec["last_modified"]
+                )
+                http.polite_sleep()
+            if not unchanged:
+                cached_sha = rec["sha256"]
+                if not _refetch_into(rec, images_dir, decoded):
+                    continue
+                if rec["sha256"] != cached_sha:
+                    # Saved now: a pass killed later must not leave the new bytes under the old hash.
+                    write_sidecar(slug_dir, sorted(records.values(), key=lambda r: r["source_url"]))
+                    refreshed += 1
+        settled[url] = f"images/{rec['local']}"
+    if settled:
+        text = _repoint(doc_path.read_text(encoding="utf-8"), settled)
         atomic_write_text(doc_path, text, encoding="utf-8")
         write_sidecar(slug_dir, sorted(records.values(), key=lambda r: r["source_url"]))
-        log.info("images.reuse", slug=slug_dir.name, reused=reused, refreshed=refreshed)
-    return reused
+        log.info("images.reuse", slug=slug_dir.name, reused=len(settled), refreshed=refreshed)
+    return len(settled)
+
+
+def _repoint(text: str, local: dict[str, str]) -> str:
+    """``_core._retarget`` for every ref in ``local`` in one pass: the same spots, each address looked
+    up whole, since a CDN's sizing variants make one URL a prefix of another."""
+    text = _MD_ANY_SCHEME_RE.sub(lambda m: f"]({local[m[1]]}" if m[1] in local else m[0], text)
+    text = _SRC_RE.sub(
+        lambda m: f"{m[1]}{m[2]}{local[m[3]]}{m[2]}" if m[3] in local else m[0], text
+    )
+    for url, path in local.items():
+        if not _PLAIN_REF_RE.fullmatch(url):
+            text = _core._retarget(text, url, path)
+    return text
 
 
 def _refetch_into(rec: ImageRecord, images_dir: Path, url: str) -> bool:

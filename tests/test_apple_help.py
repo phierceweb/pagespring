@@ -399,6 +399,102 @@ def test_extract_body_drops_the_download_guides_widget():
     assert "Download the guides" not in frag
 
 
+_ID = "0b5f6f2e-93a1-4c52-8f0e-7d1c2a3b4c5d"
+
+
+@pytest.mark.parametrize(
+    "url, fixed",
+    [
+        (f"https://ipcdn-web.apple.com/assets/v2/web/{_ID}", True),
+        (f"https://ipcdn.apple.com/assets/v2/web/{_ID}", True),
+        (f"https://ipcdn-web.apple.com/assets/v2/web/{_ID}.png", False),
+        (f"https://ipcdn-web.apple.com/assets/v2/web/{_ID}?wid=9", False),
+        (f"https://ipcdn-web.apple.com/assets/v2/web/{_ID[:-1]}", False),
+        (f"https://ipcdn-web.apple.com/assets/v3/web/{_ID}", False),
+        (f"https://ipcdn.apple.com.example/assets/v2/web/{_ID}", False),
+        (f"http://ipcdn.apple.com/assets/v2/web/{_ID}", False),
+        (f"https://cdn.example/assets/v2/web/{_ID}", False),
+        ("https://help.apple.com/assets/A1/B1/en_US/0b5f6f2e93a14c528f0e7d1c2a3b4c5d.png", False),
+    ],
+)
+def test_only_an_apple_id_address_is_a_fixed_image(url, fixed):
+    assert AppleHelpPattern().image_is_fixed(url) is fixed
+
+
+def _topic_page(*articles):
+    """A saved topic page's shape: the whole contents list and the header, then the article."""
+    contents = "".join(f'<li><a href="/guide/app/t{n}/mac">Topic {n}</a></li>' for n in range(9))
+    return (
+        f"<html><body><nav id='modal-toc-container'><ul class='toc'>{contents}</ul></nav>"
+        "<header><h1>App User Guide</h1></header>\n<div id='article-section-wrapper'>\n"
+        + "\n".join(articles)
+        + "\n</div><footer><h2>More resources</h2></footer></body></html>"
+    )
+
+
+def _article(tag, title="Set the tempo"):
+    return (
+        f"{tag}<div class='AppleTopic'><div><body class='AppleTopic' id='t1'><a name='t1'></a>"
+        f"<h1>{title}</h1><p>Drag the pointer.</p><h2>Tap it in</h2></body></div></div></div>"
+    )
+
+
+_SET_THE_TEMPO = '<a name="t1"></a><h3>Set the tempo</h3><p>Drag the pointer.</p><h4>Tap it in</h4>'
+
+
+def _record_parses(monkeypatch):
+    from pagespring.patterns import _apple_merge
+
+    parsed = []
+    parse = _apple_merge.parse_html
+    monkeypatch.setattr(_apple_merge, "parse_html", lambda h: parsed.append(h) or parse(h))
+    return _apple_merge.extract_body, parsed
+
+
+@pytest.mark.parametrize(
+    "tag",
+    ["<div id='article-section' role='presentation'>", '<div class="a" id="article-section">'],
+    ids=["single-quoted", "double-quoted"],
+)
+def test_extract_body_parses_a_page_only_from_its_article_tag(monkeypatch, tag):
+    extract_body, parsed = _record_parses(monkeypatch)
+    page = _topic_page(_article(tag))
+
+    body = extract_body(page, 3)
+
+    assert parsed == [page[page.index(tag) :]]
+    assert body == _SET_THE_TEMPO
+
+
+def test_extract_body_parses_the_whole_page_when_the_article_tag_is_there_twice(monkeypatch):
+    extract_body, parsed = _record_parses(monkeypatch)
+    tag = "<div id='article-section'>"
+    page = _topic_page(_article(tag), _article(tag, title="Second article"))
+
+    body = extract_body(page, 3)
+
+    assert parsed == [page]
+    assert body == _SET_THE_TEMPO
+
+
+def test_extract_body_does_not_take_a_data_id_for_the_article_tag(monkeypatch):
+    extract_body, parsed = _record_parses(monkeypatch)
+    tag = "<div id='article-section'>"
+    page = _topic_page("<div data-id='article-section'></div>", _article(tag))
+
+    assert extract_body(page, 3) == _SET_THE_TEMPO
+    assert parsed == [page[page.index(tag) :]]
+
+
+def test_extract_body_parses_the_whole_page_when_no_div_is_the_article(monkeypatch):
+    extract_body, parsed = _record_parses(monkeypatch)
+    page = _topic_page("<section id='article-section'><h1>Set the tempo</h1></section>")
+
+    assert extract_body(page, 3) == "<h3>Set the tempo</h3>"
+    assert extract_body(_topic_page(), 3) is None
+    assert parsed == [page, _topic_page()]
+
+
 def test_a_topic_with_no_extractable_body_is_reported_as_lost(tmp_path):
     """Some Apple topic pages carry an article section with no <h1>, so the merge skips
     them — unreported, `pages` counts topics the deliverable does not contain."""

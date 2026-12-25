@@ -1403,6 +1403,188 @@ def test_reuse_unchanged_reuses_an_extensionless_url_with_a_dot_in_its_name(tmp_
     assert "](images/asset-v3.1-large.png)" in doc.read_text(encoding="utf-8")
 
 
+def _no_requests(monkeypatch):
+    """Refuse and record every request and wait a pass makes."""
+    made = []
+
+    def refuse(url=None, *args, **kwargs):
+        made.append(url)
+        raise urllib.error.URLError("the network is off")
+
+    monkeypatch.setattr(http, "not_modified", refuse)
+    monkeypatch.setattr(http, "fetch_bytes_meta", refuse)
+    monkeypatch.setattr(http, "polite_sleep", lambda *a, **k: made.append("wait"))
+    return made
+
+
+def _republished(name, *, query=""):
+    """One content-named picture's address before and after its guide is published again."""
+    return [
+        f"https://help.example/assets/{ids}/en_US/{name}.png{query}" for ids in ("A1/B1", "A2/B2")
+    ]
+
+
+@pytest.mark.parametrize("case", [str.lower, str.upper], ids=["lower", "upper"])
+def test_a_picture_named_by_its_hash_is_reused_at_a_new_address_unasked(
+    tmp_path, monkeypatch, case
+):
+    old, new = _republished(case(hashlib.md5(_PNG).hexdigest()))
+    doc, rec = _cached(tmp_path, "kept-name-2.png", old, _PNG)
+    doc.write_text(f'<img src="{new}">\n', encoding="utf-8")
+    made = _no_requests(monkeypatch)
+
+    assert _image_cache.reuse_unchanged(doc, tmp_path) == 1
+
+    assert made == []
+    assert doc.read_text(encoding="utf-8") == '<img src="images/kept-name-2.png">\n'
+    assert images.read_sidecar(tmp_path) == [rec]
+
+
+def test_a_picture_named_by_its_hash_is_reused_at_its_own_address_unasked(tmp_path, monkeypatch):
+    url, _new = _republished(hashlib.md5(_PNG).hexdigest())
+    doc, rec = _cached(tmp_path, "fig.png", url, _PNG)
+    made = _no_requests(monkeypatch)
+
+    assert _image_cache.reuse_unchanged(doc, tmp_path) == 1
+
+    assert made == []
+    assert doc.read_text(encoding="utf-8") == "![i](images/fig.png)\n"
+    assert images.read_sidecar(tmp_path) == [rec]
+
+
+def test_a_hash_name_without_an_extension_is_reused_at_a_new_address_unasked(tmp_path, monkeypatch):
+    old, new = (u.removesuffix(".png") for u in _republished(hashlib.md5(_PNG).hexdigest()))
+    doc, _rec = _cached(tmp_path, "fig.png", old, _PNG)
+    doc.write_text(f"![i]({new})\n", encoding="utf-8")
+    made = _no_requests(monkeypatch)
+
+    assert _image_cache.reuse_unchanged(doc, tmp_path) == 1
+
+    assert made == []
+    assert doc.read_text(encoding="utf-8") == "![i](images/fig.png)\n"
+
+
+def test_two_addresses_of_one_hash_name_end_on_one_file(tmp_path, monkeypatch):
+    old, new = _republished(hashlib.md5(_PNG).hexdigest())
+    doc, rec = _cached(tmp_path, "fig.png", old, _PNG)
+    doc.write_text(f"![a]({old})\n![b]({new})\n", encoding="utf-8")
+    made = _no_requests(monkeypatch)
+
+    assert _image_cache.reuse_unchanged(doc, tmp_path) == 2
+
+    assert made == []
+    assert doc.read_text(encoding="utf-8") == "![a](images/fig.png)\n![b](images/fig.png)\n"
+    assert images.read_sidecar(tmp_path) == [rec]
+
+
+@pytest.mark.parametrize("held", ["query", "other-bytes", "damaged", "missing"])
+def test_a_hash_name_that_proves_nothing_is_left_to_the_download_pass(tmp_path, monkeypatch, held):
+    named = _JPG if held == "other-bytes" else _PNG
+    query = "?wid=9" if held == "query" else ""
+    old, new = _republished(hashlib.md5(named).hexdigest(), query=query)
+    doc, rec = _cached(tmp_path, "fig.png", old, _PNG)
+    doc.write_text(f"![i]({new})\n", encoding="utf-8")
+    picture = tmp_path / "images" / "fig.png"
+    if held == "damaged":
+        picture.write_bytes(_PNG[:-1])
+    elif held == "missing":
+        picture.unlink()
+    made = _no_requests(monkeypatch)
+
+    assert _image_cache.reuse_unchanged(doc, tmp_path) == 0
+
+    assert made == []
+    assert doc.read_text(encoding="utf-8") == f"![i]({new})\n"
+    assert images.read_sidecar(tmp_path) == [rec]
+
+
+@pytest.mark.parametrize("held", ["query", "other-bytes"])
+def test_a_hash_name_that_proves_nothing_is_asked_about_at_its_own_address(
+    tmp_path, monkeypatch, held
+):
+    named = _JPG if held == "other-bytes" else _PNG
+    query = "?wid=9" if held == "query" else ""
+    url, _new = _republished(hashlib.md5(named).hexdigest(), query=query)
+    doc, _rec = _cached(tmp_path, "fig.png", url, _PNG)
+    asked = []
+    monkeypatch.setattr(http, "not_modified", lambda u, **k: asked.append(u) or True)
+    monkeypatch.setattr(http, "polite_sleep", lambda *a, **k: None)
+
+    assert _image_cache.reuse_unchanged(doc, tmp_path) == 1
+
+    assert asked == [url]
+
+
+_MIXED_REFS = """\
+![a](https://x.com/pic.png) ![b](https://x.com/pic.png?wid=9) ![c](https://x.com/pic.png "a title")
+![d](https://x.com/pic.png 'a title') [a plain link](https://x.com/pic.png) https://x.com/pic.png
+<img src="https://x.com/pic.png"> <img src='https://x.com/pic.png'> <img SRC="https://x.com/pic.png">
+<img src="https://x.com/pic.png?wid=9&amp;v=2"> <img src="HTTPS://X.com/Up.png">
+<img data-src="https://x.com/pic.png" src="https://x.com/pic.png"> <script src="https://x.com/pic.png">
+<img src="https://x.com/pic.png'> <a href="https://x.com/pic.png">not a src</a>
+src="https://x.com/pic.png with no closing quote, then <img src="https://x.com/pic.png">
+![e](https://x.com/pic) ![f](https://x.com/pic_(1).png) <img src="https://x.com/pic_(1).png">
+<img src="https://x.com/a b.png"> ![g](https://x.com/not-held.png)
+
+```
+![sample](https://x.com/pic.png) <img src="https://x.com/pic.png?wid=9">
+```
+"""
+
+
+def _held_mixed_refs(tmp_path):
+    """A doc of ``_MIXED_REFS`` with every ref held but one, and the refs it has."""
+    doc = tmp_path / "d.md"
+    doc.write_text(_MIXED_REFS, encoding="utf-8")
+    refs = [u for u in images.remote_image_urls(doc) if "not-held" not in u]
+    (tmp_path / "images").mkdir()
+    records = []
+    for n, url in enumerate(refs):
+        data = _PNG + str(n).encode()
+        (tmp_path / "images" / f"{n}.png").write_bytes(data)
+        records.append(
+            {
+                "local": f"{n}.png",
+                "source_url": images.decode_ref(url),
+                "etag": '"e"',
+                "last_modified": None,
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "bytes": len(data),
+            }
+        )
+    images.write_sidecar(tmp_path, records)
+    return doc, refs
+
+
+def test_reuse_repoints_exactly_what_the_localizers_own_rewrite_does(tmp_path, monkeypatch):
+    doc, refs = _held_mixed_refs(tmp_path)
+    monkeypatch.setattr(http, "not_modified", lambda u, **k: True)
+    monkeypatch.setattr(http, "polite_sleep", lambda *a, **k: None)
+    expected = _MIXED_REFS
+    for n, url in enumerate(refs):
+        expected = core_images._retarget(expected, url, f"images/{n}.png")
+
+    assert _image_cache.reuse_unchanged(doc, tmp_path) == len(refs) >= 7
+
+    assert doc.read_text(encoding="utf-8") == expected
+
+
+def test_reuse_rewrites_the_manual_once_for_all_its_plain_refs(tmp_path, monkeypatch):
+    """One rewrite per picture takes minutes on a guide with thousands of them."""
+    doc, _refs = _held_mixed_refs(tmp_path)
+    monkeypatch.setattr(http, "not_modified", lambda u, **k: True)
+    monkeypatch.setattr(http, "polite_sleep", lambda *a, **k: None)
+    alone = []
+    retarget = core_images._retarget
+    monkeypatch.setattr(
+        core_images, "_retarget", lambda t, u, local: alone.append(u) or retarget(t, u, local)
+    )
+
+    _image_cache.reuse_unchanged(doc, tmp_path)
+
+    assert alone and all(set(url) & set("( ") for url in alone)
+
+
 def test_an_image_whose_fetch_raises_a_url_error_does_not_end_the_pass(tmp_path, monkeypatch):
     doc = tmp_path / "d.md"
     doc.write_text("![a](https://x.com/bad.png)\n![b](https://x.com/ok.png)\n", encoding="utf-8")

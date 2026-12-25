@@ -16,6 +16,7 @@ from pagespring.patterns._soup import parse_html
 _SLUG_RE = re.compile(r"/guide/[^/]+/([^/]+)/")
 _GUIDE_RE = re.compile(r"/guide/([^/]+)/")
 _SKIP_SLUGS = {"welcome", "aside"}
+_ARTICLE_TAG_RE = re.compile(r"""<div\b[^>]*\sid=(["'])article-section\1""")
 
 
 def _slug_from(a: Tag) -> str | None:
@@ -122,10 +123,16 @@ def _tidy_see_also(soup: BeautifulSoup, root: Tag) -> None:
         lu.append(ul)
 
 
+def _from_article(page_html: str) -> str:
+    """The page from its article's tag on, about 1% of it; all of it unless that tag is there once."""
+    starts = [m.start() for m in _ARTICLE_TAG_RE.finditer(page_html)]
+    return page_html[starts[0] :] if len(starts) == 1 else page_html
+
+
 def extract_body(page_html: str, target_level: int) -> str | None:
     """Inner HTML of #article-section with headings shifted so its title sits at
     ``target_level``. Drops the topic icon. None if there's no article body."""
-    soup = parse_html(page_html)
+    soup = parse_html(_from_article(page_html))
     section = soup.find(id="article-section")
     if section is None:
         return None

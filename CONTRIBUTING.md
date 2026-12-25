@@ -29,7 +29,8 @@ bin/setup        # venv + editable install with [dev] + pre-commit hooks + pre-p
 
 ## Before you open a pull request
 
-These checks run in CI, and all but `pip check` also as pre-commit hooks — run them locally first:
+These checks run in CI — run them locally first. The commit hook runs `bin/lint`'s checks except
+`pip check`; it does not run the test suite, which takes minutes:
 
 ```bash
 bin/test    # pytest — full suite, must be green
