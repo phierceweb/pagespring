@@ -13,6 +13,7 @@ from pw_foundation.log import get_logger, log_exception
 from pagespring import http, manifest
 from pagespring._integrity import deliverable_intact
 from pagespring._reingest import given_title, opt_in_pattern, with_options
+from pagespring.changes import counts
 from pagespring.config import cfg
 from pagespring.orchestrate import AcquireError, EmptyOutputError, NoPatternError, run_ingest
 from pagespring.paths import slug_dir
@@ -28,7 +29,7 @@ class RefreshOutcome(TypedDict):
 
     slug: str
     status: Status
-    detail: str  # reason/extra: error text or probe note, "" when none
+    detail: str  # reason/extra: error text, probe note or page counts, "" when none
 
 
 def refresh_slug(slug: str) -> RefreshOutcome:
@@ -43,6 +44,10 @@ def refresh_slug(slug: str) -> RefreshOutcome:
             "status": "skipped",
             "detail": f"unreadable manifest — re-ingest{with_options(m)}",
         }
+
+    if frozen := m.get("frozen"):
+        detail = f"frozen {frozen['since']}: {frozen['reason']}"
+        return {"slug": slug, "status": "skipped", "detail": detail}
 
     # Validators vouch for one response of source_url, never a crawl or the staged copy;
     # an acquire that fetched the PDF from another URL records none.
@@ -78,7 +83,8 @@ def refresh_slug(slug: str) -> RefreshOutcome:
         return {"slug": slug, "status": "failed", "detail": str(exc)}
 
     if res["changed"]:
-        return {"slug": slug, "status": "changed", "detail": ""}
+        detail = counts(res["changes"]) if res["changes"] is not None else ""
+        return {"slug": slug, "status": "changed", "detail": detail}
     return {"slug": slug, "status": "unchanged", "detail": ""}
 
 
@@ -118,7 +124,12 @@ def refresh_slugs(slugs: Sequence[str]) -> list[RefreshOutcome]:
             f"no readable manifest for {', '.join(missing)} — ingest it first"
             f"{f' ({own})' if own else ''}; nothing was refreshed"
         )
-    return [_refresh_isolated(s) for s in folded]
+    frozen = {s for s, m in held.items() if m is not None and m.get("frozen")}
+    outcomes = [_refresh_isolated(s) for s in folded]
+    for o in outcomes:
+        if o["status"] == "skipped" and o["slug"] in frozen:
+            o["detail"] += f" — run `unfreeze {o['slug']}` to refresh it"
+    return outcomes
 
 
 def _refreshable(m: object) -> bool:

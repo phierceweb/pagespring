@@ -55,6 +55,8 @@ pagespring ingest https://rust-lang.github.io/mdBook/   # → incoming/rust-lang
 pagespring ingest --batch manuals.txt           # one ingest per URL line, with a summary
 pagespring renormalize <slug>                   # replay normalize from kept raw/ — no re-crawl
 pagespring refresh --all                        # re-check every manual against its source
+pagespring changes <slug>                       # what the last refresh changed in a manual, page by page
+pagespring freeze <slug> --reason "404"         # leave a manual out of refresh (unfreeze undoes it)
 pagespring audit --all                          # $0 sanity checks on everything staged
 pagespring localize <slug>                      # pull a deliverable's images later (resumable; --all)
 pagespring compact-raw <slug>                   # gzip the plain page text in a kept raw/ (--all)

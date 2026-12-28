@@ -11,7 +11,7 @@ import pytest
 import structlog
 from pw_core.fetch import Body
 
-from pagespring import _image_cache, _staging, http, images, manifest, orchestrate, raw_io
+from pagespring import _image_cache, _staging, changes, http, images, manifest, orchestrate, raw_io
 from pagespring.config import cfg
 from pagespring.patterns import _raw_ledger, apple_help, openstax
 
@@ -110,6 +110,7 @@ def _refuse_to_touch_the_corpus():
         # and each module imported the name directly — so patch per binding site.
         for module, attr in (
             (manifest, "atomic_write_text"),
+            (changes, "atomic_write_text"),
             (_staging, "atomic_write_bytes"),
             (images, "atomic_write_text"),
             (_image_cache, "atomic_write_text"),
@@ -131,3 +132,32 @@ def env_sandbox(monkeypatch):
     real environment, and an inherited key outranks the file under test."""
     settings = ("INCOMING_DIR", "CRAWL_STALL_AFTER_S")
     monkeypatch.setattr(os, "environ", {k: v for k, v in os.environ.items() if k not in settings})
+
+
+@pytest.fixture
+def text_pdf():
+    """Builds a PDF of one page for each text, by hand, so it does not rest on the library that reads it."""
+
+    def build(*texts: str) -> bytes:
+        objs = ["", "", "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+        for text in texts:
+            stream = f"BT /F1 12 Tf 10 200 Td ({text}) Tj ET" if text else "0 0 9 9 re f"
+            objs.append(
+                "<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 300]/Resources<</Font<</F1 3 0 R>>>>"
+                f"/Contents {len(objs) + 2} 0 R>>"
+            )
+            objs.append(f"<</Length {len(stream)}>>stream\n{stream}\nendstream")
+        kids = " ".join(f"{4 + 2 * i} 0 R" for i in range(len(texts)))
+        objs[0] = "<</Type/Catalog/Pages 2 0 R>>"
+        objs[1] = f"<</Type/Pages/Kids[{kids}]/Count {len(texts)}>>"
+        out, offsets = bytearray(b"%PDF-1.4\n"), []
+        for i, obj in enumerate(objs, 1):
+            offsets.append(len(out))
+            out += f"{i} 0 obj {obj} endobj\n".encode()
+        xref = len(out)
+        out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
+        out += b"".join(f"{off:010d} 00000 n \n".encode() for off in offsets)
+        out += f"trailer <</Size {len(objs) + 1}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n".encode()
+        return bytes(out)
+
+    return build

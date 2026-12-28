@@ -654,3 +654,26 @@ def test_a_ledger_from_another_crawler_raises(tmp_path):
 
     with pytest.raises(PreconditionError, match="crawled by 'starlight'"):
         OpenStaxPattern().normalize(AcquireResult(raw_dir=raw, kind="html", slug="b"), tmp_path)
+
+
+_ID = "00ad7cae38dcc89cfebc4835213f84c1417cf3e5"
+_CDN = "https://openstax.org/apps/image-cdn/v1/f=webp/apps/archive"
+
+
+@pytest.mark.parametrize(
+    "url, image_id",
+    [
+        (f"{_CDN}/20260407.195030/resources/{_ID}", _ID),
+        (f"{_CDN}/20260604.144757/resources/{_ID}", _ID),
+        (f"https://openstax.org/apps/archive/20260604.144757/resources/{_ID.upper()}", _ID),
+        (f"{_CDN}/20260604.144757/resources/{_ID}?w=200", None),
+        (f"{_CDN}/20260604.144757/resources/{_ID}.png", None),
+        (f"{_CDN}/20260604.144757/resources/{_ID[:-1]}", None),
+        (f"{_CDN}/20260604.144757/contents/{_ID}", None),
+        (f"https://cdn.example/apps/archive/20260604.144757/resources/{_ID}", None),
+        (f"https://openstax.org.example/resources/{_ID}", None),
+        ("https://openstax.org/l/28Colorvision", None),
+    ],
+)
+def test_only_an_openstax_resource_address_names_a_picture(url, image_id):
+    assert OpenStaxPattern().image_id(url) == image_id

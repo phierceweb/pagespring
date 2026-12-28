@@ -162,6 +162,7 @@ def test_ingest_slug_forwarded_and_duplicate_warned(monkeypatch, tmp_path):
             "pages": None,
             "bytes": 100,
             "changed": True,
+            "changes": None,
             "duplicate_of": "existing-slug",
         }
 
@@ -187,6 +188,7 @@ def test_ingest_if_changed_forwarded_and_unchanged_reported(monkeypatch, tmp_pat
             "pages": 5,
             "bytes": 100,
             "changed": False,
+            "changes": None,
         }
 
     monkeypatch.setattr(_cli_ingest, "run_ingest", fake_run_ingest)
@@ -206,6 +208,7 @@ def test_renormalize_formats_output(monkeypatch, tmp_path):
             "pages": 42,
             "bytes": 200_000,
             "changed": True,
+            "changes": None,
         }
 
     monkeypatch.setattr(_cli_ingest, "run_renormalize", fake_run_renormalize)
@@ -227,6 +230,7 @@ def test_renormalize_unchanged_reported(monkeypatch, tmp_path):
             "pages": 5,
             "bytes": 100,
             "changed": False,
+            "changes": None,
         }
 
     monkeypatch.setattr(_cli_ingest, "run_renormalize", fake_run_renormalize)
@@ -458,6 +462,7 @@ def test_ingest_reports_images_downloaded_this_run_apart_from_the_total(monkeypa
             "images": 40,
             "images_downloaded": 3,
             "changed": True,
+            "changes": None,
             "duplicate_of": None,
         },
     )
@@ -664,6 +669,7 @@ def test_ingest_replace_reaches_run_ingest_and_defaults_off(monkeypatch, tmp_pat
             "pages": 1,
             "bytes": 10,
             "changed": True,
+            "changes": None,
             "duplicate_of": None,
         }
 
@@ -951,6 +957,7 @@ def batch_ingest(monkeypatch):
             "images": 0,
             "images_downloaded": 0,
             "changed": "current" not in url,
+            "changes": None,
             "duplicate_of": "held" if "twin" in url else None,
         }
 

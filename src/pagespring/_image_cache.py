@@ -30,6 +30,7 @@ log = get_logger(__name__)
 
 # A picture its server names by the MD5 of its bytes, at an address with no query.
 _HASH_NAMED_RE = re.compile(r"[^?#]*/([0-9A-Fa-f]{32})(?:\.[A-Za-z0-9]+)?")
+_TAKEN_SUFFIX_RE = re.compile(r"-[0-9]+\Z")
 _PLAIN_REF_RE = re.compile(r"""[^\s"'()]+""")
 _SRC_RE = re.compile(r"""((?i:src)=)(["'])((?i:https?)://[^\s"'()]++)\2""")
 
@@ -66,21 +67,61 @@ def _hash_name(url: str) -> str | None:
     return named[1].lower() if named else None
 
 
+def _files_by_id(images_dir: Path) -> dict[str, list[Path]]:
+    """Held files by the id naming them: the whole stem, and the stem less the ``-N`` a download
+    adds when its name is taken."""
+    found: dict[str, list[Path]] = {}
+    for path in sorted(images_dir.iterdir()) if images_dir.is_dir() else ():
+        if path.is_file():
+            for name in {path.stem, _TAKEN_SUFFIX_RE.sub("", path.stem)}:
+                found.setdefault(name, []).append(path)
+    return found
+
+
+def _with_unseen(urls: list[str], text: str, image_id: Callable[[str], str | None]) -> list[str]:
+    """``urls`` and the ``src`` addresses with an id that pw-core's matcher passes over: it reads no
+    ``<img>`` whose earlier attributes, a long ``alt`` among them, run past its limit."""
+    found = (m[3] for m in _SRC_RE.finditer(text))
+    return list(dict.fromkeys([*urls, *(u for u in found if image_id(decode_ref(u)))]))
+
+
+def _is_whole(path: Path, rec: ImageRecord | None) -> bool:
+    """Whether ``path`` holds the image type its name says and, when recorded, the recorded bytes."""
+    with path.open("rb") as f:
+        sniffed = _core.sniff_image_ext(f.read(_core._SVG_SCAN_BYTES))
+    if sniffed != path.suffix:
+        return False
+    return rec is None or file_sha256(path) == rec["sha256"]
+
+
 def reuse_unchanged(
-    doc_path: Path, slug_dir: Path, *, is_fixed: Callable[[str], bool] | None = None
+    doc_path: Path,
+    slug_dir: Path,
+    *,
+    is_fixed: Callable[[str], bool] | None = None,
+    image_id: Callable[[str], str | None] | None = None,
 ) -> int:
-    """Re-point refs at held pictures: unasked if the name is their bytes' hash or ``is_fixed`` says so,
+    """Re-point refs at held pictures: unasked by ``image_id``, by their bytes' hash or if ``is_fixed``,
     else those still served unchanged, served anew (replaced in place) or lost. Returns the count."""
     records = {r["source_url"]: r for r in read_sidecar(slug_dir)}
-    if not records:
+    if not records and image_id is None:
         return 0
     by_hash = {name: r for url, r in records.items() if (name := _hash_name(url))}
     images_dir = slug_dir / "images"
+    by_id = _files_by_id(images_dir) if image_id is not None else {}
+    by_local = {r["local"]: r for r in records.values()}
     settled: dict[str, str] = {}
     refreshed = 0
-    for url in remote_image_urls(doc_path):
+    urls = remote_image_urls(doc_path)
+    if image_id is not None:
+        urls = _with_unseen(urls, doc_path.read_text(encoding="utf-8"), image_id)
+    for url in urls:
         # The sidecar keys on the decoded URL; the rewrite must match the escaped form in the doc.
         decoded = decode_ref(url)
+        held = by_id.get(image_id(decoded) or "", []) if image_id is not None else []
+        if len(held) == 1 and _is_whole(held[0], by_local.get(held[0].name)):
+            settled[url] = f"images/{held[0].name}"
+            continue
         name = _hash_name(decoded)
         rec = records.get(decoded) or (by_hash.get(name) if name else None)
         if rec is None:
@@ -110,7 +151,8 @@ def reuse_unchanged(
     if settled:
         text = _repoint(doc_path.read_text(encoding="utf-8"), settled)
         atomic_write_text(doc_path, text, encoding="utf-8")
-        write_sidecar(slug_dir, sorted(records.values(), key=lambda r: r["source_url"]))
+        if records:
+            write_sidecar(slug_dir, sorted(records.values(), key=lambda r: r["source_url"]))
         log.info("images.reuse", slug=slug_dir.name, reused=len(settled), refreshed=refreshed)
     return len(settled)
 

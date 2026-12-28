@@ -32,6 +32,7 @@ def _result(url, **overrides):
         "images": 0,
         "images_downloaded": 0,
         "changed": True,
+        "changes": None,
         "duplicate_of": None,
         **overrides,
     }

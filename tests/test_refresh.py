@@ -204,7 +204,10 @@ def test_refresh_fast_path_never_calls_a_damaged_deliverable_unchanged(
     monkeypatch.setattr(
         refresh,
         "run_ingest",
-        lambda url, **k: (reingested.append(url), {"changed": True, "duplicate_of": None})[1],
+        lambda url, **k: (
+            reingested.append(url),
+            {"changed": True, "changes": None, "duplicate_of": None},
+        )[1],
     )
 
     out = refresh.refresh_slug("fakeapp")
@@ -231,6 +234,7 @@ def test_refresh_fast_path_miss_falls_through_to_full_reingest(tmp_path, monkeyp
             "bytes": 4,
             "images": 0,
             "changed": True,
+            "changes": None,
         },
     )
 
@@ -260,6 +264,7 @@ def test_refresh_crawl_pattern_never_probes_validators(tmp_path, monkeypatch):
             "bytes": 4,
             "images": 0,
             "changed": False,
+            "changes": None,
         },
     )
 
@@ -369,7 +374,10 @@ def test_refresh_single_fetch_without_validators_skips_the_probe(tmp_path, monke
     monkeypatch.setattr(
         refresh,
         "run_ingest",
-        lambda url, **k: (reingested.append(url), {"changed": True, "duplicate_of": None})[1],
+        lambda url, **k: (
+            reingested.append(url),
+            {"changed": True, "changes": None, "duplicate_of": None},
+        )[1],
     )
 
     out = refresh.refresh_slug(slug)
@@ -570,7 +578,7 @@ def test_refresh_names_the_recorded_pattern_only_when_it_is_opt_in(tmp_path, mon
 
     def run(url, **kwargs):
         asked.update(kwargs)
-        return {"changed": True}
+        return {"changed": True, "changes": None}
 
     monkeypatch.setattr(refresh, "run_ingest", run)
 

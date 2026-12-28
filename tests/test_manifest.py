@@ -135,4 +135,4 @@ def test_the_architecture_doc_shows_the_current_manifest_schema():
     sample = json.loads(re.search(r"```json\n(\{\n  \"schema_version\".*?\n\})\n```", doc, re.S)[1])
 
     assert sample["schema_version"] == manifest.SCHEMA_VERSION
-    assert set(sample) == set(manifest.Manifest.__annotations__) - {"image_pass_open"}
+    assert set(sample) == set(manifest.Manifest.__annotations__) - {"image_pass_open", "frozen"}

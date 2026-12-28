@@ -13,8 +13,10 @@ from pw_foundation.exceptions import InvalidInputError
 from pagespring import manifest
 from pagespring._cli_ingest import human_size
 from pagespring.audit import audit_all, audit_slug
+from pagespring.changes import CHANGES_NAME
 from pagespring.compact import compact_slug
 from pagespring.config import cfg
+from pagespring.images import SIDECAR_NAME
 from pagespring.refresh import RefreshOutcome, refresh_all, refresh_slugs
 
 
@@ -84,10 +86,10 @@ def refresh(
         help="Sweep only the slugs a pattern acquired (repeatable; `patterns` lists them).",
     ),
 ) -> None:
-    """Re-check ingested manuals against their live sources and re-stage what
-    changed. One line per slug (changed / unchanged / failed / skipped);
-    exit 1 if any source failed, so a wrapper can tell a clean sweep from a
-    degraded one."""
+    """Re-check ingested manuals against their live sources and re-stage what changed. One line
+    per slug: changed (with the pages new, gone, edited and the same; `changes <slug>` lists
+    them), unchanged, failed, or skipped, as a frozen manual is. Exit 1 if any source failed, so
+    a wrapper can tell a clean sweep from a degraded one."""
     if slugs and (all_slugs or patterns):
         typer.echo("Give slugs, or --all / --pattern — not both.", err=True)
         raise typer.Exit(2)
@@ -136,8 +138,8 @@ def _refresh_summary(outcomes: list[RefreshOutcome]) -> str:
 
 def status() -> None:
     """One row per incoming/<slug>/, read from its manifest.json: deliverable,
-    pattern (with its recorded route, as docs_probe/<route>), pages, size, kept raw/,
-    ingest date, and source host. A dir without a
+    pattern (with its recorded route, as docs_probe/<route>), pages, size, `raw` when raw/
+    was kept, `frozen` when refresh skips it, ingest date, and source host. A dir without a
     readable manifest falls back to its file's own facts."""
     incoming = Path(cfg.INCOMING_DIR)
     slugs = sorted(p for p in incoming.glob("*") if p.is_dir()) if incoming.is_dir() else []
@@ -155,20 +157,21 @@ def status() -> None:
 
 
 _ROW_FIELDS = ("deliverable", "pattern", "pages", "bytes", "source_url", "ingested_at")
-# slug, deliverable, pattern, pages, size, raw, date, host
+# slug, deliverable, pattern, pages, size, raw and frozen marks, date, host
 _RIGHT_ALIGNED = (False, False, False, True, True, False, False, False)
 
 
 def _status_cells(slug_dir: Path) -> tuple[str, str, str, str, str, str, str, str]:
     """One status row's cells from the slug's manifest, or, when it is missing or
-    unreadable, from the first non-manifest file's own facts."""
+    unreadable, from the first other file's own facts."""
     m = manifest.read_manifest(slug_dir)
     if isinstance(m, dict) and all(k in m for k in _ROW_FIELDS):
         deliverable = slug_dir / str(m["deliverable"])
         size = deliverable.stat().st_size if deliverable.exists() else m["bytes"]
         pages = str(m["pages"]) if m["pages"] is not None else "-"
         host = urlsplit(m["source_url"]).netloc or "-"
-        raw = "raw" if m.get("kept_raw") else ""  # replays offline via renormalize
+        # raw replays offline via renormalize; refresh skips frozen
+        marks = [name for name, key in (("raw", "kept_raw"), ("frozen", "frozen")) if m.get(key)]
         route = m.get("route")
         return (
             slug_dir.name,
@@ -176,13 +179,12 @@ def _status_cells(slug_dir: Path) -> tuple[str, str, str, str, str, str, str, st
             f"{m['pattern']}/{route}" if route else str(m["pattern"]),
             pages,
             human_size(size),
-            raw,
+            " ".join(marks),
             str(m["ingested_at"])[:10],
             host,
         )
-    files = sorted(
-        p for p in slug_dir.iterdir() if p.is_file() and p.name != manifest.MANIFEST_NAME
-    )
+    records = {manifest.MANIFEST_NAME, SIDECAR_NAME, CHANGES_NAME}
+    files = sorted(p for p in slug_dir.iterdir() if p.is_file() and p.name not in records)
     if not files:
         return (slug_dir.name, "(no clean file)", "-", "-", "-", "", "-", "-")
     f = files[0]

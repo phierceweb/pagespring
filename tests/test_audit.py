@@ -707,7 +707,7 @@ def test_audit_all_reports_healthy_slugs_around_an_unreadable_one(tmp_path):
 def test_refresh_all_skips_an_unreadable_slug_and_sweeps_the_rest(tmp_path, monkeypatch):
     _stage(tmp_path, slug="aaa-good", body="# T\n\ntext\n")
     _stage_unreadable(tmp_path)
-    monkeypatch.setattr(refresh, "run_ingest", lambda url, **kw: {"changed": True})
+    monkeypatch.setattr(refresh, "run_ingest", lambda url, **kw: {"changed": True, "changes": None})
 
     outcomes = {o["slug"]: o["status"] for o in refresh.refresh_all()}
 

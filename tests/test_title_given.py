@@ -76,8 +76,8 @@ def _file(tmp_path):
     return (tmp_path / "incoming" / "app" / "app.html").read_text(encoding="utf-8")
 
 
-def test_the_schema_is_ten():
-    assert manifest.SCHEMA_VERSION == 10
+def test_the_schema_is_eleven():
+    assert manifest.SCHEMA_VERSION == 11
 
 
 def test_a_given_title_names_the_manifest_and_the_deliverable(tmp_path, monkeypatch):
@@ -158,7 +158,7 @@ def test_refresh_follows_the_source_title_when_none_was_given(tmp_path, monkeypa
 
     def run(url, **kwargs):
         asked.update(kwargs)
-        return {"changed": True}
+        return {"changed": True, "changes": None}
 
     monkeypatch.setattr(refresh, "run_ingest", run)
     refresh.refresh_slug("app")
@@ -235,7 +235,7 @@ def test_the_cli_passes_the_title_on(monkeypatch):
 
     def run(url, **kwargs):
         seen.update(kwargs)
-        return {"pattern": "fake", "slug": "app", "clean": "x", "changed": False}
+        return {"pattern": "fake", "slug": "app", "clean": "x", "changed": False, "changes": None}
 
     monkeypatch.setattr(_cli_ingest, "run_ingest", run)
 
@@ -250,7 +250,7 @@ def test_the_cli_passes_no_title_by_default(monkeypatch):
 
     def run(url, **kwargs):
         seen.update(kwargs)
-        return {"pattern": "fake", "slug": "app", "clean": "x", "changed": False}
+        return {"pattern": "fake", "slug": "app", "clean": "x", "changed": False, "changes": None}
 
     monkeypatch.setattr(_cli_ingest, "run_ingest", run)
 

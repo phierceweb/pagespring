@@ -14,11 +14,12 @@ _HTML_CODE_RE = re.compile(
     r"<(pre|code)(?=[\t\n\f\r />])[^>]*>.*?</\1\s*>", re.DOTALL | re.IGNORECASE
 )
 _HEADING_RE = re.compile(r"<h[1-6]\b.*?</h[1-6]>", re.DOTALL | re.IGNORECASE)
-_BLOCK_TAG_RE = re.compile(
-    r"</?(?:p|li|div|section|article|td|th|tr|table|ul|ol|dl|dt|dd|figure|figcaption|nav|aside|"
-    r"header|footer|blockquote|pre|br|hr|button|summary|details)\b[^>]*>",
-    re.IGNORECASE,
+# The tags that end a block of text; headings are left out here, removed before the split.
+BLOCK_TAGS = (
+    "p|li|div|section|article|td|th|tr|table|ul|ol|dl|dt|dd|figure|figcaption|nav|aside|"
+    "header|footer|blockquote|pre|br|hr|button|summary|details"
 )
+_BLOCK_TAG_RE = re.compile(rf"</?(?:{BLOCK_TAGS})\b[^>]*>", re.IGNORECASE)
 _TAG_RE = re.compile(r"<[^>]+>")
 _SPACE_RE = re.compile(r"\s+")
 

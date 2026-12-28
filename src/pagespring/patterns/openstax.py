@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import html as _html
+import re
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
@@ -25,6 +26,8 @@ log = get_logger(__name__)
 _MAX = 1500  # page cap — the largest OpenStax books run a few hundred pages
 _WALK_GUARD = 1500  # Prev links followed back to the first page
 _TITLE_SUFFIX = " | OpenStax"
+# The id is the SHA-1 of the original picture's bytes; the release number before it is not part of it.
+_IMAGE_RE = re.compile(r"https://openstax\.org/(?:[^?#]*/)?resources/([0-9A-Fa-f]{40})")
 
 
 def _slug(url: str) -> str:
@@ -147,6 +150,11 @@ class OpenStaxPattern:
     def match(self, url: str) -> bool:
         p = urlparse(url)
         return p.netloc.lower() == "openstax.org" and p.path.startswith("/books/")
+
+    def image_id(self, url: str) -> str | None:
+        """The id naming the picture at ``url`` across OpenStax releases, as its held file is named."""
+        named = _IMAGE_RE.fullmatch(url)
+        return named[1].lower() if named else None
 
     def acquire(self, url: str, workdir: Path) -> AcquireResult:
         p = urlparse(url)

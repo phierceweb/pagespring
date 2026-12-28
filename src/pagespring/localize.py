@@ -38,9 +38,14 @@ def _image_pass(deliverable: Path, incoming_dir: Path, m: manifest.Manifest) -> 
     # Before anything reads the cache — see normalize_case.
     _image_cache.normalize_case(deliverable, incoming_dir)
     # A refreshed deliverable's refs are remote again; those to a picture already held are
-    # re-pointed, not re-fetched. Only some patterns can say an address never changes.
-    is_fixed = getattr(pattern_by_name(m["pattern"]), "image_is_fixed", None)
-    reused = _image_cache.reuse_unchanged(deliverable, incoming_dir, is_fixed=is_fixed)
+    # re-pointed, not re-fetched. Only some patterns can vouch for an address or read an id in it.
+    pattern = pattern_by_name(m["pattern"])
+    reused = _image_cache.reuse_unchanged(
+        deliverable,
+        incoming_dir,
+        is_fixed=getattr(pattern, "image_is_fixed", None),
+        image_id=getattr(pattern, "image_id", None),
+    )
     localized = images.download_images(deliverable, images_dir)
     # A code sample's ref is fetched like any other, but one that never lands is not unfinished work.
     rendered = prose(deliverable.read_text(encoding="utf-8"), kind=m["kind"])

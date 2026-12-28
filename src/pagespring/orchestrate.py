@@ -16,6 +16,7 @@ from pw_foundation.exceptions import ClientError, InvalidInputError
 from pw_foundation.log import get_logger
 from pw_foundation.utils.dates import now_iso
 
+from pagespring import changes as changes_mod
 from pagespring import images as images_mod
 from pagespring import manifest
 from pagespring._integrity import usable
@@ -67,6 +68,8 @@ class IngestResult(TypedDict):
     spreads_split: int  # 2-up PDF spreads normalize cut into single pages
     changed: bool  # False only when --if-changed found the deliverable already current
     duplicate_of: str | None  # another slug already holding byte-identical content
+    # what the source changed, when this run replaced the slug's copy of the same source
+    changes: changes_mod.ChangeRecord | None
 
 
 def run_ingest(
@@ -160,13 +163,12 @@ def run_ingest(
                 "spreads_split": acq.spreads_split,
                 "changed": False,
                 "duplicate_of": duplicate_of,
+                "changes": None,
             }
 
         # A slug whose record still describes its file keeps that record until the new
         # file lands; replaced first, a failed write would label the old bytes as new.
-        held_record = (
-            usable(manifest.read_manifest(incoming_dir)) if incoming_dir.exists() else False
-        )
+        held = manifest.read_manifest(incoming_dir)
         takeover = _guard_slug(
             incoming_dir,
             url,
@@ -209,17 +211,28 @@ def run_ingest(
             localized_sha256=None,
             route=acq.route,
         )
+        if held is not None and not takeover and "frozen" in held:
+            record["frozen"] = held["frozen"]
+        # The held file is overwritten below. Content staged again unchanged keeps its last record.
+        same_content = held is not None and held.get("sha256") == sha256
+        compared = None
+        if held is not None and not takeover and not same_content:
+            compared = changes_mod.compare_held(incoming_dir, held, clean, record)
         # Otherwise before the copy, so a kill still leaves provenance — content with
         # no manifest reads as a foreign manual on the next ingest.
-        if not held_record:
+        if not usable(held):
             manifest.write_manifest(incoming_dir, record)
         _stage_file(clean, staged)
         manifest.write_manifest(incoming_dir, record)
+        if compared is not None:
+            changes_mod.write_changes(incoming_dir, compared)
         # Clear only after the new file lands. A same-source re-ingest keeps its image cache; a
         # takeover's cache describes the displaced manual.
         keep = {manifest.MANIFEST_NAME, staged.name}
         if not takeover:
             keep |= {"images", images_mod.SIDECAR_NAME}
+            if same_content or compared is not None:
+                keep.add(changes_mod.CHANGES_NAME)
         _clear_except(incoming_dir, keep=keep)
         # A PDF with no spreads to cut passes through normalize, so a replay can only
         # return the bytes already staged — raw/ would duplicate the deliverable.
@@ -261,6 +274,7 @@ def run_ingest(
             "spreads_split": acq.spreads_split,
             "changed": True,
             "duplicate_of": duplicate_of,
+            "changes": compared,
         }
     finally:
         shutil.rmtree(work, ignore_errors=True)

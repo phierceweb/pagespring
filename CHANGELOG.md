@@ -4,6 +4,27 @@ All notable changes to **pagespring** are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/); the project aims to follow
 semantic versioning.
 
+## [0.30.0] — 2026-12-27
+
+### Added
+
+- **`refresh` says what changed.** A `changed` line counts the pages new, gone, edited and the same, PDFs
+  included, and `pagespring changes <slug>` lists them: each edited page with how many words were added and
+  removed and the first place that differs, largest edit first.
+- **`incoming/<slug>/changes.json`** holds that record, written when a `refresh` or a same-source `ingest`
+  replaces a manual with different content.
+- **`pagespring freeze <slug>... --reason <why>`** marks manuals `refresh` must leave alone, such as one whose
+  source is gone, so a sweep can exit `0`. `refresh` prints them as `skipped` with the date and reason, `status`
+  shows `frozen`, and `pagespring unfreeze <slug>...` removes the mark.
+- **The manifest schema is 11**, for the new `frozen` key.
+
+### Changed
+
+- **A `changed` line of `refresh` is longer**: the counts follow `<slug>: changed`.
+- **`localize` keeps an OpenStax book's held pictures across OpenStax releases.** Every picture address changes at
+  a release; the picture's id in it does not, so a held picture is reused by its id without asking the server,
+  whether or not `images.json` records it.
+
 ## [0.29.0] — 2026-12-25
 
 ### Changed

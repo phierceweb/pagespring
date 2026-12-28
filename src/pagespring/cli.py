@@ -10,6 +10,7 @@ from pw_foundation.exceptions import ClientError, InvalidInputError
 
 from pagespring._cli_corpus import audit_cmd, compact_raw, refresh, status
 from pagespring._cli_ingest import ingest, localize, renormalize
+from pagespring._cli_manual import changes, freeze, unfreeze
 from pagespring.patterns._detect import detect
 from pagespring.registry import OPT_IN_OPTIONS, PATTERNS, classify
 
@@ -22,6 +23,9 @@ app.command()(renormalize)
 app.command()(localize)
 app.command("audit")(audit_cmd)
 app.command()(refresh)
+app.command()(changes)
+app.command()(freeze)
+app.command()(unfreeze)
 app.command("compact-raw")(compact_raw)
 
 

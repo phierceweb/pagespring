@@ -1,5 +1,5 @@
 """The per-slug ``manifest.json``: where a manual came from, which pattern acquired it, and a
-content hash. Every field is an acquisition fact, never an instruction to the converter."""
+content hash. Every field is an acquisition fact or the owner's choice, never a converter's setting."""
 
 from __future__ import annotations
 
@@ -14,7 +14,14 @@ from pagespring import __version__
 
 MANIFEST_NAME = "manifest.json"
 # Post-v1 keys are NotRequired — read them with .get, older files lack them.
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
+
+
+class Frozen(TypedDict):
+    """The owner's mark that ``refresh`` must leave a manual alone."""
+
+    since: str  # YYYY-MM-DD, UTC like ``ingested_at``
+    reason: str
 
 
 class Manifest(TypedDict):
@@ -48,6 +55,7 @@ class Manifest(TypedDict):
     # present only while an image pass is open: the file's hash blind to what the
     # pass writes, which tells a killed pass's checkpoints from damage
     image_pass_open: NotRequired[str]
+    frozen: NotRequired[Frozen]  # present only on a frozen manual; `unfreeze` removes it
     deliverable: str
     pages: int | None
     bytes: int

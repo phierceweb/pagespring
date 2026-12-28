@@ -11,7 +11,7 @@ import pw_core.fetch.images as core_images
 import pytest
 
 import pagespring
-from pagespring import _staging, images, manifest, orchestrate
+from pagespring import _staging, changes, images, manifest, orchestrate
 
 _DOC = "<h1>real</h1>"
 
@@ -68,6 +68,8 @@ def test_atomic_writes_inside_the_corpus_are_refused(stand_in_corpus):
 
     with pytest.raises(AssertionError, match="real corpus"):
         manifest.write_manifest(slug, _manifest())
+    with pytest.raises(AssertionError, match="real corpus"):
+        changes.write_changes(slug, changes._not_compared("a test"))
     with pytest.raises(AssertionError, match="real corpus"):
         images.write_sidecar(slug, [])
     with pytest.raises(AssertionError, match="real corpus"):

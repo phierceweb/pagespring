@@ -33,11 +33,13 @@ pagespring ingest --page <url>  # a manual that is one web page
 pagespring renormalize <slug># re-run normalize against kept raw/ — no re-crawl (needs --keep-raw at ingest)
 pagespring compact-raw <slug>... # gzip the plain page text in kept raw/ directories; --all
 pagespring refresh <slug>... # re-check manuals against their live sources; --all or --pattern sweeps
+pagespring changes <slug>    # what the last refresh or ingest that replaced a manual changed, page by page
+pagespring freeze <slug>... --reason <why>  # leave manuals out of refresh; unfreeze <slug>... undoes it
 pagespring audit <slug>      # $0 deterministic checks on staged deliverables; --all; --strict gates
 pagespring localize <slug>   # grab an already-ingested deliverable's images → images/ (resumable; --all)
 pagespring patterns          # list the registered source patterns, in match order, and the option that asks for each opt-in one
 pagespring classify <url>    # show which pattern handles a URL — no fetch; --probe names docs_probe's route
-pagespring status            # list incoming/ deliverables (pattern, pages, size, raw?, date, source)
+pagespring status            # list incoming/ deliverables (pattern, pages, size, raw? frozen?, date, source)
 pagespring --help            # the live, authoritative command + flag reference
 ```
 
@@ -136,7 +138,7 @@ pagespring localize anatomy-and-physiology-2e   # one book
 pagespring localize --all                        # every incoming/<slug>/
 ```
 
-`localize` downloads the deliverable's remote images into `incoming/<slug>/images/` and re-points the refs — **no re-crawl** — then updates the manifest's image count. It is **resumable**: each image is re-pointed the moment it lands and the file is checkpointed, so a run cut short keeps its progress and a re-run skips what's done. Re-run while it reports refs remaining — this is how a book whose image set is too large for one run gets fully localized. A cached image is never deleted before its replacement is in hand: when the image host is down, the file and its record stay and the ref waits for the next run. A picture whose address names it by the MD5 of its bytes needs no host: when the held file matches the name, the ref settles on it and nothing is asked. The same goes for an Apple guide's held picture at one of Apple's id addresses (`ipcdn.apple.com`, `ipcdn-web.apple.com`), as in the iPhone, iPad and Mac guides: Apple gives a changed picture a new address. When the source answers `404` or `410`, the image is gone for good, so the ref settles on the cached copy instead. A gone image with no cached copy stays remote and is counted apart: `localize` prints `N gone at the source (404/410), a re-run cannot fetch them` beside any refs a re-run can still fetch, and prints `done` only when no remote ref is left outside code samples (a sample's ref is fetched too, but one that never lands is not counted). A file the sidecar records for a still-remote ref is kept for it to settle on; every other file the deliverable no longer references is pruned, so one dead image does not stop the cleanup. `localize` refuses a deliverable that no longer matches its recorded hash — re-ingest it instead, since a pass would record the damage as verified; `localize <slug>` exits `2`, and `--all` prints `skip <slug>: …` and carries on. A pass killed outright (SIGKILL, power loss) leaves its manifest marking the pass open: `audit` reports `localize_interrupted`, and the next `localize` resumes it while a file changed anywhere else is still refused.
+`localize` downloads the deliverable's remote images into `incoming/<slug>/images/` and re-points the refs — **no re-crawl** — then updates the manifest's image count. It is **resumable**: each image is re-pointed the moment it lands and the file is checkpointed, so a run cut short keeps its progress and a re-run skips what's done. Re-run while it reports refs remaining — this is how a book whose image set is too large for one run gets fully localized. A cached image is never deleted before its replacement is in hand: when the image host is down, the file and its record stay and the ref waits for the next run. A picture whose address names it by the MD5 of its bytes needs no host: when the held file matches the name, the ref settles on it and nothing is asked. The same goes for an Apple guide's held picture at one of Apple's id addresses (`ipcdn.apple.com`, `ipcdn-web.apple.com`), as in the iPhone, iPad and Mac guides: Apple gives a changed picture a new address. An OpenStax book's held pictures are matched by the id in their address, which stays the same when a new OpenStax release changes the rest of it, so they are not downloaded again. When the source answers `404` or `410`, the image is gone for good, so the ref settles on the cached copy instead. A gone image with no cached copy stays remote and is counted apart: `localize` prints `N gone at the source (404/410), a re-run cannot fetch them` beside any refs a re-run can still fetch, and prints `done` only when no remote ref is left outside code samples (a sample's ref is fetched too, but one that never lands is not counted). A file the sidecar records for a still-remote ref is kept for it to settle on; every other file the deliverable no longer references is pruned, so one dead image does not stop the cleanup. `localize` refuses a deliverable that no longer matches its recorded hash — re-ingest it instead, since a pass would record the damage as verified; `localize <slug>` exits `2`, and `--all` prints `skip <slug>: …` and carries on. A pass killed outright (SIGKILL, power loss) leaves its manifest marking the pass open: `audit` reports `localize_interrupted`, and the next `localize` resumes it while a file changed anywhere else is still refused.
 
 **Fetching every picture again on purpose.** `localize` trusts the pictures it holds as described above. To replace all the pictures it downloaded for a manual, do these in order:
 
@@ -179,16 +181,49 @@ Sweep by pattern to split cheap sources from expensive ones. A PDF, an archive, 
 
 One line per slug, then a summary count:
 
-- **`changed`** — the source produced different content; the deliverable was replaced (hand it back to pagespeak).
+- **`changed`** — the source produced different content; the deliverable was replaced (hand it back to pagespeak). The line counts the pages: `changed — 1 new, 0 gone, 13 edited, 162 same`, with `(N at a new address)` when pages moved and `N not fetched` when the new crawl lost some, or `not compared: <reason>`. A damaged file staged again with the content it had prints no counts.
 - **`unchanged`** — byte-identical re-crawl (nothing touched), or, for a single-fetch source whose manifest carries validators (a PDF, including one served from an extensionless docs URL, a doc archive, or a manual staged with `--page`), a conditional-GET probe answered 304, or 200 with the same strong `ETag` — `unchanged — not modified (validator probe)` — and nothing was re-downloaded at all. The probe is trusted only while the staged deliverable is on disk and matches its recorded hash; otherwise the slug is fully re-ingested. Crawl sources always re-crawl: an entry page's validators prove nothing about the rest of a site.
 - **`failed`** — the re-ingest stopped, such as when the source didn't answer, normalized to nothing, or re-crawled to far fewer pages than are staged; the existing deliverable is kept.
-- **`skipped`** — no manifest (never ingested by a manifest-writing version).
+- **`skipped`** — no manifest (never ingested by a manifest-writing version), or the manual is frozen (`skipped — frozen <date>: <reason>`).
 
 `--all` over an **empty or missing** `incoming/`, or a `--pattern` no staged slug records, sweeps nothing and exits `2` — never read that as a clean sweep.
 
 A slug ingested with `--keep-raw` keeps that property across a refresh (the new crawl's raw is kept, so `renormalize` stays possible), and the **recorded slug is pinned** — a retitled source or a `--slug` override refreshes in place instead of minting a duplicate dir. A manual ingested with `--chapters` or `--page` is read the same way on a refresh. A refresh never auto-downloads images — re-run `localize` after a `changed` slug that needs them.
 
-The summary is the wrapper hook: grep the report for `: changed` to know which slugs to re-convert (pagespeak) and re-index.
+**See what changed.** When a `refresh`, or an `ingest` from the same source, replaces a manual with different content, the two copies are compared page by page and `pagespring changes <slug>` prints the result:
+
+```
+mixxx: replaced 2026-12-27. Was 175 pages (staged 2026-08-02 by 0.9.0), now 175.
+The old copy was cleaned by pagespring 0.9.0, so some edits may be pagespring's own.
+The pages kept from the old copy are in another order.
+
+new (0)
+gone (0)
+edited (13), largest first:
+  +833   −2  16.8. Changelog — "" → "2.5.7 (2026-12-19) Controller Mappings Allen & Heath Xone K3"
+  …
+    +2   −0  9. Using Microphones — "" → "Duck /"
+162 pages the same
+```
+
+- Each edited page shows how many words were added and removed, and the first place that differs. The text is what is compared, so a changed picture or link address is not by itself an edit.
+- A page found at a new address with exactly the same words counts as the same page.
+- A PDF is compared by its text, page against page. A new edition that was set again, or a changed line on every page together with an inserted page, reads as many edited pages. A page with no text, such as a scan, cannot show a change.
+- Lines under the header say what to weigh, such as an old copy cleaned by an earlier pagespring, a crawl that lost pages, or pages in another order.
+- The header's page counts are the manifests'. An Apple guide's can count a page or two the lists leave out, such as its opening page.
+
+The report describes the last `refresh` or `ingest` that changed the manual. An unchanged `refresh`, an `ingest` that stages the same content, `renormalize` and `localize` leave it alone; the next change replaces it, and handing the slug to another source removes it. `refresh` prints its lines when the whole sweep is done, so after a sweep cut short use `changes` for the manuals it had already replaced.
+
+**Freeze a manual that a refresh should leave alone**, such as one whose source is gone or a copy you want to keep as it is:
+
+```
+pagespring freeze <slug>... --reason "404 since 2026-12-01"
+pagespring unfreeze <slug>...
+```
+
+`refresh` skips a frozen manual without a request, in a sweep and when you name it, so a sweep over a library with dead sources can exit `0`. A sweep in which every manual is frozen checked nothing and exits `0` too. Naming a frozen manual exits `2` and prints the `unfreeze` command. Freezing a frozen manual replaces its date and reason. Only `unfreeze` removes the mark: an `ingest` from the same source keeps it, and one that hands the slug to another source with `--replace` stages a different manual, without it. `refresh` does not repair a frozen manual's damaged file; `audit` still reports it. Do not freeze a manual while another command, such as `localize` or `ingest`, is working on it: that command can write back the manifest it started with, without the mark.
+
+The summary is the wrapper hook: `grep -E '^[^ ]+: changed'` over the report finds the slugs to re-convert (pagespeak) and re-index.
 
 ## Auditing deliverables
 
@@ -213,7 +248,7 @@ pagespring audit --all --strict && <hand off to pagespeak>
 
 ## Reading the result
 
-Each `incoming/<slug>/` holds the deliverable — one file per manual, `incoming/<slug>/<slug>.{html,md,pdf}` — plus a `manifest.json` recording its provenance (source URL, pattern — and for `docs_probe` the `route` it took — title, whether `--title` gave it (`title_given`), page count, `sha256`, ingest time, the version of the ingest that last staged it and the version whose `normalize` last ran, `normalized_by`). The manifest makes the hand-off to pagespeak self-describing — it says what the source *is*, and pagespeak decides how to convert it. **Verify a pattern by reading the deliverable file** — not by running pagespeak. `ingest` prints the page count and size so a half-lost crawl is obvious at a glance (a 187-page guide that returns 3 pages is a problem, not a result). After an image pass the slug also holds `images/` and an `images.json` sidecar: one record per downloaded image (source URL, local file, validators, `sha256`), and under `gone` the source URLs of still-remote refs whose last fetch answered `404` or `410`.
+Each `incoming/<slug>/` holds the deliverable — one file per manual, `incoming/<slug>/<slug>.{html,md,pdf}` — plus a `manifest.json` recording its provenance (source URL, pattern — and for `docs_probe` the `route` it took — title, whether `--title` gave it (`title_given`), page count, `sha256`, ingest time, the version of the ingest that last staged it and the version whose `normalize` last ran, `normalized_by`, and, on a frozen manual, `frozen` with its date and reason). The manifest makes the hand-off to pagespeak self-describing — it says what the source *is*, and pagespeak decides how to convert it. **Verify a pattern by reading the deliverable file** — not by running pagespeak. `ingest` prints the page count and size so a half-lost crawl is obvious at a glance (a 187-page guide that returns 3 pages is a problem, not a result). After an image pass the slug also holds `images/` and an `images.json` sidecar: one record per downloaded image (source URL, local file, validators, `sha256`), and under `gone` the source URLs of still-remote refs whose last fetch answered `404` or `410`. A manual that has been replaced by a changed copy from the same source also holds `changes.json`, the record `pagespring changes` prints.
 
 **Nothing after normalize removes script, style or iframe text.** `audit` reports it as `unrendered_text`; the fix is the pattern's.
 
@@ -221,7 +256,7 @@ A PDF printed as 2-up spreads — pages about twice as wide (1.8–2.2×) as the
 
 An OpenStax book carries one `<h1>` per chapter, titled as the reader site titles it (`3 The Cellular Level of Organization`), and one per back-matter node — each appendix (`A | Table of Integrals`), the answer key, references and the index; a preface that opens the book stays under the book-title `<h1>`, and page titles keep OpenStax's own levels (`<h2>` and below). With `--keep-raw`, the book tree those titles come from is kept in `raw/book-tree.json`. A book whose pages carried no tree pagespring could read, a kept `raw/` from before pagespring saved the tree, or a tree that disagrees with the crawled pages gives the book-title `<h1>` only.
 
-`pagespring status` lists every `incoming/<slug>/` from its manifest — pattern, pages, size, ingest date, and source host. A `raw` marker means the slug kept its crawl, so a normalize change replays offline with `renormalize` instead of needing a re-crawl. (Legacy dirs from before the manifest fall back to the file's own name/size/date.) Whether a slug has been converted into the manuals corpus is pagespeak's concern, downstream and out of pagespring's view.
+`pagespring status` lists every `incoming/<slug>/` from its manifest — pattern, pages, size, ingest date, and source host. A `raw` marker means the slug kept its crawl, so a normalize change replays offline with `renormalize` instead of needing a re-crawl. A `frozen` marker means `refresh` skips it. (Legacy dirs from before the manifest fall back to the file's own name/size/date.) Whether a slug has been converted into the manuals corpus is pagespeak's concern, downstream and out of pagespring's view.
 
 ## When no pattern matches
 
@@ -241,11 +276,15 @@ A URL a specific pattern claims prints only that pattern, since its URL already 
 
 ## Exit codes
 
-`refresh` reports per-slug outcomes instead of failing fast: exit `0` for a clean sweep, `1` when any slug failed (the report names them; a failure outranks every `2` below that arises during the sweep), `2` when a slug you named can't be refreshed (no readable manifest, or a name that folds to nothing — refused before any fetch), when `--all` or `--pattern` found no slugs to sweep, when `--pattern` names no registered pattern, when slugs are mixed with `--all`/`--pattern`, or when none of them was given. As with `audit`, an empty corpus is `2` and never a clean sweep.
+`refresh` reports per-slug outcomes instead of failing fast: exit `0` for a clean sweep, `1` when any slug failed (the report names them; a failure outranks every `2` below that arises during the sweep), `2` when a slug you named can't be refreshed (no readable manifest, or a name that folds to nothing — refused before any fetch — or a frozen manual, skipped in its turn), when `--all` or `--pattern` found no slugs to sweep, when `--pattern` names no registered pattern, when slugs are mixed with `--all`/`--pattern`, or when none of them was given. As with `audit`, an empty corpus is `2` and never a clean sweep.
 
 `ingest --batch` reports per line, as `refresh` does: exit `0` when every line staged, was unchanged or was skipped as a repeat; `1` when any line failed; `2` when the file can't be read or holds no URLs, or when a URL argument, `--slug`, `--title`, `--chapters` or `--page` is given beside `--batch`.
 
 `audit` exits `0` when it ran, `1` under `--strict` when any error-level finding exists, and `2` when `--all` found no slugs to audit — `2` means "could not do what you asked", never "clean".
+
+`changes` exits `0` when it prints a record, one that says why the copies were not compared included, and `2` when the slug has no readable manifest or no readable change record (a manual that was never replaced has none).
+
+`freeze` and `unfreeze` exit `2` and write nothing when any name folds to nothing or has no usable manifest, or when `--reason` is blank; `unfreeze` on a manual that is not frozen says so and exits `0`.
 
 `compact-raw` exits `2` when given neither a slug nor `--all`. Otherwise it works through the slugs given, in order, or under `--all` each directory in `incoming/`, in sorted order, ignoring any slugs given: a name that folds to nothing, a directory's name included, stops it with exit `2` and leaves the names after it as they were; any other name with no kept `raw/` under `incoming/`, a mistyped one too, prints as skipped. It exits `0` when every name is compacted or skipped.
 
